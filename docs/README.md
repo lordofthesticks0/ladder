@@ -13,6 +13,7 @@ Welcome to the **openplc** documentation—a universal, OS-agnostic interface fo
 | [Omron CP1E-E20SDR-A Hardware Profile](omron-cp1e-e20sdr-a.md) | Hardware specs, CP1E-E20 memory map, and live baseline readings |
 | [CLI & MCP Server Reference](cli-and-mcp.md) | Full reference for `openplc` CLI commands, safety flags, and `openplc-mcp` agent tools |
 | [Development & Testing](development-and-testing.md) | Repository layout, `pytest` suite, offline mock transport, and protocol probing workflow |
+| [PLC Reverse-Engineering Guide](reverse_engineer.md) | Step-by-step agent playbook for safely reverse-engineering any newly connected PLC and adding it to `openplc` |
 
 ## Current Support Matrix
 
