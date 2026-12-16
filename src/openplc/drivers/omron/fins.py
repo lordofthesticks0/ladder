@@ -396,3 +396,77 @@ def decode_word_values(data: bytes, expected_count: int) -> list[int]:
             f"Expected {expected_bytes} bytes for {expected_count} words, got {len(data)}."
         )
     return [(data[i] << 8) | data[i + 1] for i in range(0, expected_bytes, 2)]
+
+
+@dataclass(frozen=True)
+class ProgramAreaChunk:
+    """Decoded FINS 03 06 (Program Area Read) chunk."""
+
+    program_number: int
+    offset: int
+    data: bytes
+    is_last: bool
+    end_code: int
+
+
+def build_program_area_read(
+    offset: int,
+    num_bytes: int = 256,
+    program_number: int = 0xFFFF,
+    header: FinsHeader | None = None,
+) -> bytes:
+    """Build FINS 03 06 (Program Area Read) command frame."""
+    if offset < 0:
+        raise PlcProtocolError(f"Program offset must be >= 0, got {offset}.")
+    if num_bytes < 1 or num_bytes > 0xFFFF:
+        raise PlcProtocolError(f"Program read size out of range: {num_bytes}.")
+    hdr = (header or FinsHeader()).to_bytes()
+    return (
+        hdr
+        + bytes((0x03, 0x06))
+        + (program_number & 0xFFFF).to_bytes(2, "big")
+        + (offset & 0xFFFFFFFF).to_bytes(4, "big")
+        + (num_bytes & 0xFFFF).to_bytes(2, "big")
+    )
+
+
+def parse_program_area_read(raw: bytes, expected_sid: int | None = None) -> ProgramAreaChunk:
+    """Parse FINS 03 06 response, handling end code 0x1104 on the final UM chunk."""
+    if len(raw) < 22:
+        raise PlcProtocolError(
+            f"FINS 03 06 response too short ({len(raw)} bytes, need >= 22): {raw.hex(' ')}"
+        )
+
+    header = FinsHeader.from_bytes(raw[:10])
+    mrc, src = raw[10], raw[11]
+    if (mrc, src) != (0x03, 0x06):
+        raise PlcProtocolError(f"Expected FINS 03 06 response, got {mrc:02X} {src:02X}.")
+    if expected_sid is not None and header.sid != expected_sid:
+        raise PlcProtocolError(
+            f"FINS SID mismatch: expected 0x{expected_sid:02X}, got 0x{header.sid:02X}."
+        )
+
+    end_code = (raw[12] << 8) | raw[13]
+    masked_end = end_code & 0x7F3F
+    prog_no = int.from_bytes(raw[14:16], "big")
+    beg = int.from_bytes(raw[16:20], "big")
+    size_word = int.from_bytes(raw[20:22], "big")
+    is_last = bool(size_word & 0x8000)
+    nbytes = size_word & 0x7FFF
+
+    if masked_end not in (0x0000, 0x1104) or (masked_end == 0x1104 and not is_last):
+        desc = FINS_END_CODES.get(masked_end, f"Unknown FINS end code 0x{end_code:04X}")
+        raise PlcProtocolError(f"FINS 03 06 failed with end code 0x{end_code:04X}: {desc}")
+
+    if len(raw) < 22 + nbytes:
+        raise PlcProtocolError(
+            f"FINS 03 06 truncated chunk: expected {nbytes} data bytes, got {len(raw) - 22}."
+        )
+
+    return ProgramAreaChunk(
+        program_number=prog_no,
+        offset=beg,
+        data=raw[22 : 22 + nbytes],
+        is_last=is_last,
+        end_code=end_code,
+    )

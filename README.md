@@ -44,6 +44,7 @@ uv run openplc omron status
 - `uv run openplc omron probe [--timeout 300]` — Run safe read-only USB framing probes and log hex traces under `captures/`.
 - `uv run openplc omron info` — Read CPU model and firmware version (`FINS 05 01`).
 - `uv run openplc omron status` — Read CPU operating mode (`RUN`/`MONITOR`/`PROGRAM`) and error flags (`FINS 06 01`).
+- `uv run openplc omron ladder [--raw] [--json]` — Read and inspect the current ladder program from User Memory (`FINS 03 06`).
 - `uv run openplc omron read DM 0 --count 4` — Read 4 words from `D0..D3`.
 - `uv run openplc omron write DM 0 42 [--yes]` — Dry-run by default; pass `--yes` to write live.
 
@@ -55,7 +56,7 @@ Start the stdio MCP server with:
 uv run openplc-mcp
 ```
 
-Exposed tools: `discover_plcs`, `omron_inspect_usb`, `omron_get_info`, `omron_get_status`, `omron_read_memory`, `omron_write_memory`, `omron_read_bit`, `omron_write_bit`.
+Exposed tools: `discover_plcs`, `omron_inspect_usb`, `omron_get_info`, `omron_get_status`, `omron_read_ladder`, `omron_read_memory`, `omron_write_memory`, `omron_read_bit`, `omron_write_bit`.
 
 ## Repository Layout
 

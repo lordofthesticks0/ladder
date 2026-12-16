@@ -16,6 +16,7 @@ def test_mcp_server_registers_expected_tools() -> None:
         "omron_inspect_usb",
         "omron_get_info",
         "omron_get_status",
+        "omron_read_ladder",
         "omron_read_memory",
         "omron_write_memory",
         "omron_read_bit",

@@ -176,6 +176,56 @@ def omron_status() -> None:
     typer.echo(json.dumps(status.model_dump(mode="json"), indent=2))
 
 
+@omron_app.command("ladder")
+def omron_ladder(
+    as_json: bool = typer.Option(False, "--json", help="Emit JSON output."),
+    raw: bool = typer.Option(False, "--raw", help="Include raw 32-bit UM instruction table."),
+) -> None:
+    """Read and inspect the current ladder program from Omron CP1E User Memory (FINS 03 06)."""
+    try:
+        with OmronCP1EDriver() as plc:
+            prog = plc.read_ladder()
+    except PlcDriverError as exc:
+        console.print(f"[red]Error:[/red] {exc}")
+        raise typer.Exit(code=1) from exc
+
+    if as_json:
+        typer.echo(json.dumps(prog.model_dump(mode="json"), indent=2))
+        return
+
+    console.print(
+        f"[bold cyan]Program:[/bold cyan] {prog.program_name}  "
+        f"[dim]({prog.total_bytes} bytes / {prog.total_words} words, magic={prog.magic_hex})[/dim]"
+    )
+    console.print("\n[bold]Ladder Diagram:[/bold]")
+    console.print(prog.ladder_diagram or "[dim](empty)[/dim]")
+
+    console.print("\n[bold]Mnemonics:[/bold]")
+    for step_idx, mnem in enumerate(prog.mnemonics):
+        console.print(f"  {step_idx:03d}: {mnem}")
+
+    if raw:
+        table = Table(title="CP1E UM Compiled 32-Bit Words")
+        table.add_column("Word", style="dim")
+        table.add_column("Offset", style="dim")
+        table.add_column("Raw Hex", style="cyan")
+        table.add_column("Kind")
+        table.add_column("Decoded")
+        for insn in prog.instructions:
+            decoded = f"{insn.mnemonic} {insn.operand}".strip() if insn.operand else insn.mnemonic
+            table.add_row(
+                str(insn.word_index),
+                f"0x{insn.byte_offset:04X}",
+                insn.raw_hex,
+                insn.kind,
+                decoded,
+            )
+        console.print(table)
+
+    for note in prog.notes:
+        console.print(f"\n[dim]Note: {note}[/dim]")
+
+
 @omron_app.command("read")
 def omron_read(
     area: str = typer.Argument(..., help="Memory area (CIO, DM, WR, HR, AR, TIM, CNT)."),

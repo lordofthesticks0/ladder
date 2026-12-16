@@ -42,6 +42,13 @@ def omron_get_status() -> dict[str, Any]:
 
 
 @mcp.tool()
+def omron_read_ladder() -> dict[str, Any]:
+    """Read and inspect the current ladder program from Omron CP1E User Memory via FINS 03 06."""
+    with OmronCP1EDriver() as plc:
+        return plc.read_ladder().model_dump(mode="json")
+
+
+@mcp.tool()
 def omron_read_memory(area: str, address: int, count: int = 1) -> dict[str, Any]:
     """Read one or more 16-bit words from an Omron CP1E memory area (CIO, DM, WR, HR, AR, TIM, CNT)."""
     with OmronCP1EDriver() as plc:

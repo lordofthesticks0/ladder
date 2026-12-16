@@ -38,6 +38,16 @@ Live hardware probing confirmed the CP1E-E20SDR-A uses **Omron Toolbus 3-byte he
 - `openplc omron read CIO 0 --count 1`: `0x0000`
 - `openplc omron read CIO 100 --count 1`: `0x0000`
 - `openplc omron read DM 0 --count 4`: `[36799, 8515, 39340, 42502]` (`0x8FBF`, `0x2143`, `0x99AC`, `0xA606`)
+- `openplc omron ladder`:
+  - Program: `NewProgram1` (`336` bytes / `84` 32-bit words, magic `0xA5A55A5A`)
+  - Decoded ladder: `LD CIO 0.00` (`0x80811801`) → `OUT CIO 100.00` (`0xC0C118C9`) → `END(001)` (`0xC09220E0`)
+
+## User Memory (UM) & FINS `03 06` Notes
+
+- FINS `03 06` (`PROGRAM AREA READ`, `program_number = 0xFFFF`) returns big-endian chunks from UM and sets bit 15 (`0x8000`) on the returned size word along with end code `0x1104` on the final partial chunk when reading past UM end.
+- Observed CP1E UM compiled 32-bit instruction layout:
+  - `0xC0DE____` prologue (`0xC0DE26F0`), `0x8214____` / `0x8294____` section init, instructions, `0x8014DEAD` / `0x8094DEAD` code sentinels, and `0xC05E____` epilogue.
+  - Byte-addressed CIO operands start at `0x1800` (`0x1801` = CIO 0 low byte, `0x18C9` = CIO 100 low byte) with bit index in bits `[26:24]`.
 
 ## Windows Driver Notes (Code 39 / HVCI & WinUSB)
 

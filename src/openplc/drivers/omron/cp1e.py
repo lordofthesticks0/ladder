@@ -24,12 +24,15 @@ from openplc.drivers.omron.fins import (
     build_controller_status_read,
     build_memory_area_read,
     build_memory_area_write,
+    build_program_area_read,
     decode_word_values,
     parse_controller_data_read,
     parse_controller_status_read,
     parse_fins_response,
+    parse_program_area_read,
 )
 from openplc.drivers.omron.memory_map import validate_cp1e_address
+from openplc.drivers.omron.um import UmProgramInfo, decode_cp1e_um
 from openplc.drivers.omron.usb_framing import (
     DEFAULT_PROBE_PROFILES,
     OmronToolbusFraming,
@@ -278,6 +281,39 @@ class OmronCP1EDriver(PlcDriver):
             acknowledged=resp.is_ok,
             raw_response_hex=resp.raw.hex(" "),
         )
+
+    def read_program_raw(
+        self,
+        chunk_size: int = 256,
+        max_bytes: int = 65536,
+        program_number: int = 0xFFFF,
+    ) -> bytes:
+        """Read raw User Memory (UM) bytes from the CP1E via FINS 03 06."""
+        buf = bytearray()
+        offset = 0
+        while offset < max_bytes:
+            hdr = self._next_header()
+            cmd = build_program_area_read(
+                offset=offset,
+                num_bytes=chunk_size,
+                program_number=program_number,
+                header=hdr,
+            )
+            wrapped = self.framing.wrap(cmd)
+            raw_reply = self.transport.exchange(wrapped, timeout_ms=2000)
+            unwrapped = self.framing.unwrap(raw_reply)
+            chunk = parse_program_area_read(unwrapped, expected_sid=hdr.sid)
+            if chunk.data:
+                buf.extend(chunk.data)
+            if chunk.is_last or not chunk.data:
+                break
+            offset += len(chunk.data)
+        return bytes(buf)
+
+    def read_ladder(self) -> UmProgramInfo:
+        """Read and decode the current CP1E User Memory (UM) ladder program."""
+        raw = self.read_program_raw()
+        return decode_cp1e_um(raw)
 
     def probe_framing(
         self,
