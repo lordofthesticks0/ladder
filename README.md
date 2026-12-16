@@ -7,7 +7,18 @@ A universal, OS-agnostic interface for communicating with and working on industr
 - **Model:** Omron CP1E-E20SDR-A (live-verified over USB)
 - **Interface:** USB (`VID_0590`, `PID_005B` — `OMRON-PLC`, Bulk IN `0x82` / Bulk OUT `0x01`)
 - **Protocol:** FINS encapsulated in Omron Toolbus `0xAB` framing (`AB <len16_be> <FINS> <sum16_be>`)
-- **Notes:** See [docs/omron-cp1e-e20sdr-a.md](docs/omron-cp1e-e20sdr-a.md)
+- **Documentation:** See [docs/README.md](docs/README.md)
+
+## Documentation
+
+- [Documentation Index](docs/README.md) — Support matrix and roadmap
+- [Architecture](docs/architecture.md) — Core abstractions, Omron driver layout, and adding new PLCs
+- [Setup & USB Drivers](docs/setup-and-drivers.md) — Windows (`WinUSB` + HVCI), Linux (`udev`), and macOS (`libusb`)
+- [Omron USB & FINS Protocol](docs/protocol-omron-usb-fins.md) — Verified USB descriptors, ZLP handling, and Toolbus `0xAB` + FINS specs
+- [Omron CP1E UM & Ladder Format](docs/omron-cp1e-um-format.md) — FINS `03 06` User Memory layout and ladder bytecode decoding
+- [Omron CP1E-E20SDR-A Profile](docs/omron-cp1e-e20sdr-a.md) — Hardware I/O, memory map, and live readings
+- [CLI & MCP Server Reference](docs/cli-and-mcp.md) — Full CLI commands and `openplc-mcp` agent tools
+- [Development & Testing](docs/development-and-testing.md) — Repo layout, `pytest` suite, and probing workflow
 
 ## Architecture
 

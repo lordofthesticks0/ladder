@@ -1,0 +1,28 @@
+# openplc Documentation
+
+Welcome to the **openplc** documentation—a universal, OS-agnostic interface for communicating with and inspecting industrial PLCs from both developer tooling and AI agents (CLI + MCP).
+
+## Documentation Index
+
+| Document | Description |
+| :--- | :--- |
+| [Architecture](architecture.md) | Layered system design (`core`, `drivers`, `cli`, `mcp_server`) and guide for adding new PLC drivers |
+| [Setup & USB Drivers](setup-and-drivers.md) | Python/`uv` setup and OS-specific USB access for Windows (`WinUSB` + HVCI), Linux (`udev`), and macOS (`libusb`) |
+| [Omron USB & FINS Protocol](protocol-omron-usb-fins.md) | Verified USB descriptors, ZLP handling, Toolbus `0xAB` framing, FINS commands, and live hex traces |
+| [Omron CP1E UM & Ladder Format](omron-cp1e-um-format.md) | FINS `03 06` User Memory (UM) dump structure, compiled 32-bit instruction layout, and CIO bit decoding |
+| [Omron CP1E-E20SDR-A Hardware Profile](omron-cp1e-e20sdr-a.md) | Hardware specs, CP1E-E20 memory map, and live baseline readings |
+| [CLI & MCP Server Reference](cli-and-mcp.md) | Full reference for `openplc` CLI commands, safety flags, and `openplc-mcp` agent tools |
+| [Development & Testing](development-and-testing.md) | Repository layout, `pytest` suite, offline mock transport, and protocol probing workflow |
+
+## Current Support Matrix
+
+| Vendor | Family / Model | Transport | Discovery | Info / Status | Memory R/W | Ladder UM Read | Status |
+| :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| **Omron** | `CP1E-E20SDR-A` (`CP1E`) | USB (`0590:005B`, Toolbus `0xAB` + FINS) | Yes | Yes (`05 01` / `06 01`) | Yes (`01 01` / `01 02`) | Read & basic decode (`03 06`) | **Live-verified** |
+
+## Roadmap
+
+1. **Expand CP1E UM instruction coverage:** Capture and verify additional ladder opcodes (`LD NOT`, `AND`, `OR`, `TIM`, `CNT`, `MOV`, comparison instructions, `WR`/`HR`/`DM` operands, and non-zero bit offsets `01..15`).
+2. **Program upload/download research:** Document FINS `03 07` (`PROGRAM AREA WRITE`), `03 08` (`PROGRAM AREA CLEAR`), and UM checksum computation (`w00`, `w01`) before implementing safe write/download workflows.
+3. **Additional Omron transports & models:** Add FINS/UDP and FINS/TCP transports (`CP1L-E`, `CJ2M`) and Host Link serial support.
+4. **Additional PLC vendors:** Add drivers under `src/openplc/drivers/` implementing `PlcDriver` (e.g., Modbus TCP/RTU, Mitsubishi FX/MELSEC, Siemens S7).
