@@ -1,0 +1,111 @@
+"""Unit tests for Easycon FX3UE compiled ladder and parameter decoding using live hex vectors."""
+
+from pathlib import Path
+
+from openplc.drivers.easycon.program import decode_fx3u_parameters, decode_fx3u_program
+
+
+def test_decode_parameter_block_live_capture() -> None:
+    param_bytes = (
+        bytes.fromhex("1000000000000000")
+        + (b" " * 40)
+        + bytes.fromhex("f409ff0bf401e703640ec70edc0eff0e9001fe03")
+        + (b"\x00" * 24)
+    )
+    assert len(param_bytes) == 0x5C
+    params = decode_fx3u_parameters(param_bytes)
+    assert params.capacity_code == 16
+    assert params.capacity_steps == 16000
+
+
+def test_decode_live_emergency_and_ph_rungs() -> None:
+    # Steps 0..115 from 192.168.1.10: Emergency + Sensor pH Hidroponik RD3A/FLT/ESUB/ECMP
+    words_hex = (
+        "3404 FFFA 5864 C80A FFFC 586F C814 C828 "
+        "280A 01CC 8F0B 0170 8000 8000 8600 8600 8640 8606 "
+        "280A 0072 8640 8606 8668 8606 "
+        "0103 8668 8606 8000 8000 866C 8606 8000 8000 8670 8606 8000 8000 "
+        "280A 00ED 8690 8606 8000 8000 8000 9000 80B0 8040 8420 800B 8000 8000"
+    )
+    bytecode = b"".join(int(w, 16).to_bytes(2, "little") for w in words_hex.split())
+    prog = decode_fx3u_program(bytecode)
+    assert prog.unknown_count == 0
+    assert prog.mnemonics == [
+        "LDI X004",
+        "MPS",
+        "ANI M100",
+        "OUT M10",
+        "MPP",
+        "ANI M111",
+        "OUT M20",
+        "OUT M40",
+        "LD M10",
+        "ANDP M8011",
+        "RD3A K0 D0 D800",
+        "LD M10",
+        "FLT D800 D820",
+        "ESUB D820 D822 D824",
+        "LD M10",
+        "ECMP D840 E5.5 M800",
+    ]
+
+
+def test_decode_live_rs485_adprw_flow_and_rtc_rungs() -> None:
+    words_hex = (
+        # MOV H3081 D8420 / RST M8430 / SET M8410 / ADPRW K1 H0003 H0000 K4 D950
+        "0028 8281 8030 8648 8003 "
+        "0004 90AE "
+        "0003 909A "
+        "0238 8001 8000 8203 8000 8200 8000 8004 8000 866C 8607 "
+        # OUT C235 K999999 / DMOV C235 D1100 / EDIV D1105 E7.5 D1110 / RST C235
+        "0EEB 803F 8042 800F 8000 "
+        "0029 868C 8402 8000 8000 86C8 8800 8000 8000 "
+        "0107 86D2 8800 8000 8000 8000 9000 80F0 8040 86DC 8800 8000 8000 "
+        "000C 8EEB "
+        # Grow light RTC rung through END (steps 1207..1237)
+        "280A 6828 01C5 A9D0 "
+        "0028 861A 8000 86D0 8807 "
+        "0028 861C 8000 8698 8808 "
+        "0028 861E 8000 8660 8809 "
+        "01EC 8660 8809 8006 8000 "
+        "01EA 8660 8809 8015 8000 "
+        "C501 000F"
+    )
+    bytecode = b"".join(int(w, 16).to_bytes(2, "little") for w in words_hex.split())
+    # Append flash 0xFFFF padding to verify trim_fx3u_ladder_bytes
+    padded = bytecode + (b"\xff" * 64)
+    prog = decode_fx3u_program(padded)
+    assert prog.unknown_count == 0
+    assert prog.total_bytes == len(bytecode)
+    assert prog.mnemonics == [
+        "MOV H3081 D8420",
+        "RST M8430",
+        "SET M8410",
+        "ADPRW K1 H0003 H0000 K4 D950",
+        "OUT C235 K999999",
+        "DMOV C235 D1100",
+        "EDIV D1105 E7.5 D1110",
+        "RST C235",
+        "LD M10",
+        "OR M40",
+        "ANI M2000",
+        "MOV D8013 D2000",
+        "MOV D8014 D2100",
+        "MOV D8015 D2200",
+        "AND>= D2200 K6",
+        "AND<= D2200 K21",
+        "OUT Y001",
+        "END",
+    ]
+
+
+def test_decode_pulse_applied_instruction() -> None:
+    # INCP D10 -> base 0x0010 + 24*2 = 0x0040, + pulse bit 0x1000 = 0x1040, operand D10 (0x8614, 0x8600)
+    bytecode = b"".join(int(w, 16).to_bytes(2, "little") for w in ("1040", "8614", "8600", "000F"))
+    prog = decode_fx3u_program(bytecode)
+    assert prog.unknown_count == 0
+    assert prog.mnemonics == ["INCP D10", "END"]
+    backup_bin = Path("backups/easycon_fx3ue_original.bin")
+    if backup_bin.exists():
+        full_prog = decode_fx3u_program(backup_bin.read_bytes())
+        assert full_prog.unknown_count == 0

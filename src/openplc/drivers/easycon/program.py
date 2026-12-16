@@ -1,0 +1,533 @@
+"""Easycon FX3UE ladder program & parameter block decoder (`E01` 0x8000 / 0x805C)."""
+
+from __future__ import annotations
+
+import struct
+from typing import Any
+
+from pydantic import BaseModel, Field
+
+from openplc.core.driver import PlcProtocolError
+
+PARAM_BASE_ADDR = 0x8000
+PARAM_SIZE_BYTES = 0x5C
+LADDER_BASE_ADDR = 0x805C
+
+# Standard FX3U Applied Instructions (FNC number -> (mnemonic, operand_count))
+FX3U_FNC_SPECS: dict[int, tuple[str, int]] = {
+    0: ("CJ", 1),
+    1: ("CALL", 1),
+    2: ("SRET", 0),
+    3: ("IRET", 0),
+    4: ("EI", 0),
+    5: ("DI", 0),
+    6: ("FEND", 0),
+    7: ("WDT", 0),
+    8: ("FOR", 1),
+    9: ("NEXT", 0),
+    10: ("CMP", 3),
+    11: ("ZCP", 4),
+    12: ("MOV", 2),
+    13: ("SMOV", 5),
+    14: ("CML", 2),
+    15: ("BMOV", 3),
+    16: ("FMOV", 3),
+    17: ("XCH", 2),
+    18: ("BCD", 2),
+    19: ("BIN", 2),
+    20: ("ADD", 3),
+    21: ("SUB", 3),
+    22: ("MUL", 3),
+    23: ("DIV", 3),
+    24: ("INC", 1),
+    25: ("DEC", 1),
+    26: ("WAND", 3),
+    27: ("WOR", 3),
+    28: ("WXOR", 3),
+    29: ("NEG", 1),
+    30: ("ROR", 2),
+    31: ("ROL", 2),
+    32: ("RCR", 2),
+    33: ("RCL", 2),
+    34: ("SFTR", 4),
+    35: ("SFTL", 4),
+    36: ("WSFR", 4),
+    37: ("WSFL", 4),
+    38: ("SFWR", 3),
+    39: ("SFRD", 3),
+    40: ("ZRST", 2),
+    41: ("DECO", 3),
+    42: ("ENCO", 3),
+    43: ("SUM", 2),
+    44: ("BON", 3),
+    45: ("MEAN", 3),
+    46: ("ANS", 3),
+    47: ("ANR", 0),
+    48: ("SQR", 2),
+    49: ("FLT", 2),
+    50: ("REF", 2),
+    53: ("HSCS", 3),
+    54: ("HSCR", 3),
+    55: ("HSZ", 4),
+    56: ("SPD", 3),
+    57: ("PLSY", 3),
+    58: ("PWM", 3),
+    59: ("PLSR", 4),
+    61: ("SER", 4),
+    62: ("ABSD", 4),
+    63: ("INCD", 4),
+    64: ("TIMR", 3),
+    65: ("STMR", 3),
+    66: ("ALT", 1),
+    67: ("RAMP", 4),
+    69: ("SORT", 5),
+    73: ("SEGD", 2),
+    78: ("FROM", 4),
+    79: ("TO", 4),
+    80: ("RS", 4),
+    81: ("PRUN", 2),
+    82: ("ASCI", 3),
+    83: ("HEX", 3),
+    87: ("RS2", 5),
+    102: ("ZPUSH", 1),
+    103: ("ZPOP", 1),
+    110: ("ECMP", 3),
+    111: ("EZCP", 4),
+    112: ("EMOV", 2),
+    118: ("EBCD", 2),
+    119: ("EBIN", 2),
+    120: ("EADD", 3),
+    121: ("ESUB", 3),
+    122: ("EMUL", 3),
+    123: ("EDIV", 3),
+    124: ("EXP", 2),
+    125: ("LOGE", 2),
+    126: ("LOG10", 2),
+    127: ("ESQR", 2),
+    128: ("ENEG", 2),
+    129: ("INT", 2),
+    130: ("SIN", 2),
+    131: ("COS", 2),
+    132: ("TAN", 2),
+    133: ("ASIN", 2),
+    134: ("ACOS", 2),
+    135: ("ATAN", 2),
+    136: ("RAD", 2),
+    137: ("DEG", 2),
+    140: ("WSUM", 3),
+    141: ("WTOB", 3),
+    142: ("BTOW", 3),
+    143: ("UNI", 3),
+    144: ("DIS", 3),
+    147: ("SWAP", 1),
+    149: ("SORT2", 5),
+    150: ("DSZR", 4),
+    156: ("ZRN", 4),
+    157: ("PLSV", 3),
+    158: ("DRVI", 4),
+    159: ("DRVA", 4),
+    160: ("TCMP", 5),
+    161: ("TZCP", 4),
+    162: ("TADD", 3),
+    163: ("TSUB", 3),
+    164: ("HTOS", 2),
+    165: ("STOH", 2),
+    166: ("TRD", 1),
+    167: ("TWR", 1),
+    169: ("HOUR", 3),
+    170: ("GRY", 2),
+    171: ("GBIN", 2),
+    176: ("RD3A", 3),
+    177: ("WR3A", 3),
+    184: ("RND", 1),
+    186: ("DUTY", 3),
+    188: ("CRC", 3),
+    189: ("HCMOV", 3),
+    192: ("BK+", 4),
+    193: ("BK-", 4),
+    194: ("BKCMP=", 4),
+    195: ("BKCMP>", 4),
+    196: ("BKCMP<", 4),
+    197: ("BKCMP<>", 4),
+    198: ("BKCMP<=", 4),
+    199: ("BKCMP>=", 4),
+    210: ("FDEL", 3),
+    211: ("FINS", 3),
+    212: ("POP", 3),
+    213: ("SFR", 2),
+    214: ("SFL", 2),
+    224: ("LD=", 2),
+    225: ("LD>", 2),
+    226: ("LD<", 2),
+    228: ("LD<>", 2),
+    229: ("LD<=", 2),
+    230: ("LD>=", 2),
+    232: ("AND=", 2),
+    233: ("AND>", 2),
+    234: ("AND<", 2),
+    236: ("AND<>", 2),
+    237: ("AND<=", 2),
+    238: ("AND>=", 2),
+    240: ("OR=", 2),
+    241: ("OR>", 2),
+    242: ("OR<", 2),
+    244: ("OR<>", 2),
+    245: ("OR<=", 2),
+    246: ("OR>=", 2),
+    256: ("LIMIT", 4),
+    257: ("BAND", 4),
+    258: ("ZONE", 4),
+    259: ("SCL", 3),
+    260: ("DABIN", 2),
+    261: ("BINDA", 2),
+    269: ("SCL2", 3),
+    270: ("IVCK", 3),
+    276: ("ADPRW", 5),
+    280: ("HSCT", 4),
+}
+
+_STACK_OPS: dict[int, str] = {
+    0xFFF8: "ANB",
+    0xFFF9: "ORB",
+    0xFFFA: "MPS",
+    0xFFFB: "MRD",
+    0xFFFC: "MPP",
+    0xFFFD: "INV",
+}
+
+_BASIC_BIT_PREFIXES: dict[int, str] = {
+    0x2: "LD",
+    0x3: "LDI",
+    0x4: "AND",
+    0x5: "ANI",
+    0x6: "OR",
+    0x7: "ORI",
+    0xC: "OUT",
+    0xD: "SET",
+    0xE: "RST",
+}
+
+_EXT_BIT_OPS: dict[int, str] = {
+    0x0002: "OUT",
+    0x0003: "SET",
+    0x0004: "RST",
+    0x000C: "RST",
+    0x01C2: "LD",
+    0x01C3: "LDI",
+    0x01C4: "AND",
+    0x01C5: "ANI",
+    0x01C6: "OR",
+    0x01C7: "ORI",
+    0x01CA: "LDP",
+    0x01CB: "LDF",
+    0x01CC: "ANDP",
+    0x01CD: "ANDF",
+    0x01CE: "ORP",
+    0x01CF: "ORF",
+}
+
+
+class Fx3uInstruction(BaseModel):
+    """Single decoded instruction from Easycon FX3UE program memory."""
+
+    step: int
+    byte_offset: int
+    raw_hex: str
+    kind: str  # BASIC, EXT_BIT, TIMER, COUNTER, APPLIED, END, NOP, UNKNOWN
+    mnemonic: str
+    operands: list[str] = Field(default_factory=list)
+
+
+class Fx3uParameterBlock(BaseModel):
+    """Decoded 92-byte FX3U parameter header at `E01 0x8000..0x805B`."""
+
+    capacity_code: int
+    capacity_steps: int | None = None
+    title: str = ""
+    header_words: list[int] = Field(default_factory=list)
+    raw_hex: str
+
+
+class Fx3uProgramInfo(BaseModel):
+    """Decoded Easycon FX3UE compiled ladder program."""
+
+    total_bytes: int
+    total_steps: int
+    instruction_count: int
+    unknown_count: int
+    parameters: Fx3uParameterBlock | None = None
+    instructions: list[Fx3uInstruction] = Field(default_factory=list)
+    mnemonics: list[str] = Field(default_factory=list)
+    notes: list[str] = Field(default_factory=list)
+
+
+def _decode_bit12(val12: int) -> str:
+    if 0x000 <= val12 <= 0x3FF:
+        return f"S{val12}"
+    if 0x400 <= val12 <= 0x4FF:
+        return f"X{val12 - 0x400:03o}"
+    if 0x500 <= val12 <= 0x5FF:
+        return f"Y{val12 - 0x500:03o}"
+    if 0x600 <= val12 <= 0x6FF:
+        return f"T{val12 - 0x600}"
+    if 0x800 <= val12 <= 0xDFF:
+        return f"M{val12 - 0x800}"
+    if 0xE00 <= val12 <= 0xEFF:
+        return f"C{val12 - 0xE00}"
+    if 0xF00 <= val12 <= 0xFFF:
+        return f"M{8000 + (val12 - 0xF00)}"
+    return f"BIT_0x{val12:03X}"
+
+
+def _decode_ext_bit_word(word: int) -> str | None:
+    if 0x8000 <= word <= 0x8FFF:
+        return _decode_bit12(word - 0x8000)
+    if 0x9000 <= word <= 0x90FF:
+        return f"M{8256 + (word - 0x9000)}"
+    if 0x9C00 <= word <= 0xA7FF:
+        return f"S{1000 + (word - 0x9C00)}"
+    if 0xA800 <= word <= 0xBFFF:
+        return f"M{1536 + (word - 0xA800)}"
+    return None
+
+
+def _decode_op16(w0: int, w1: int) -> tuple[str, bool]:
+    h0, l0 = (w0 >> 8) & 0xFF, w0 & 0xFF
+    h1, l1 = (w1 >> 8) & 0xFF, w1 & 0xFF
+    val16 = (l1 << 8) | l0
+
+    if h0 == 0x80 and h1 == 0x80:
+        signed = val16 - 65536 if val16 >= 32768 else val16
+        return f"K{signed}", True
+    if h0 == 0x82 and h1 in (0x80, 0x82):
+        return f"H{val16:04X}", True
+    if h0 == 0x84 and h1 == 0x80:
+        return _decode_bit12(val16), True
+    if h0 == 0x86 and h1 == 0x86:
+        return f"D{val16 // 2}", True
+    if h0 == 0x86 and h1 == 0x88:
+        return f"D{1000 + (val16 // 2)}", True
+    if h0 == 0x86 and h1 == 0x80:
+        return f"D{8000 + (val16 // 2)}", True
+    if h0 == 0x86 and h1 == 0x84:
+        if val16 >= 0x0200:
+            return f"C{200 + ((val16 - 0x0200) // 4)}", True
+        return f"C{val16 // 2}", True
+    return f"RAW16(0x{w0:04X},0x{w1:04X})", False
+
+
+def _decode_op32(w0: int, w1: int, w2: int, w3: int) -> tuple[str, bool]:
+    h0, l0 = (w0 >> 8) & 0xFF, w0 & 0xFF
+    h1, l1 = (w1 >> 8) & 0xFF, w1 & 0xFF
+    h2, l2 = (w2 >> 8) & 0xFF, w2 & 0xFF
+    h3, l3 = (w3 >> 8) & 0xFF, w3 & 0xFF
+
+    if (h0, h1, h2, h3) == (0x80, 0x90, 0x80, 0x80):
+        fval = struct.unpack("<f", bytes((l0, l1, l2, l3)))[0]
+        return f"E{fval:.6g}", True
+    if (h0, h1, h2, h3) == (0x80, 0x80, 0x80, 0x80):
+        ival = struct.unpack("<i", bytes((l0, l1, l2, l3)))[0]
+        return f"K{ival}", True
+    if h2 == 0x80 and h3 == 0x80:
+        return _decode_op16(w0, w1)
+    return f"RAW32(0x{w0:04X},0x{w1:04X},0x{w2:04X},0x{w3:04X})", False
+
+
+def decode_fx3u_parameters(param_bytes: bytes) -> Fx3uParameterBlock:
+    """Decode the 92-byte FX3U parameter header read via `E01 0x8000` (len 0x5C)."""
+    if len(param_bytes) < 0x5C:
+        raise PlcProtocolError(
+            f"Expected at least 92 bytes (0x5C) for FX3U parameter block, got {len(param_bytes)}."
+        )
+    header_words = list(struct.unpack_from("<46H", param_bytes, 0))
+    capacity_code = header_words[0]
+    capacity_steps = capacity_code * 1000 if capacity_code in (2, 4, 8, 16, 32, 64) else None
+    title_raw = param_bytes[8:48].decode("ascii", errors="replace").rstrip(" \x00")
+    return Fx3uParameterBlock(
+        capacity_code=capacity_code,
+        capacity_steps=capacity_steps,
+        title=title_raw,
+        header_words=header_words,
+        raw_hex=param_bytes[:0x5C].hex(" "),
+    )
+
+
+def trim_fx3u_ladder_bytes(raw: bytes) -> bytes:
+    """Trim trailing 0xFF flash padding after the `0x000F` (END) instruction if present."""
+    for idx in range(0, len(raw) - 3, 2):
+        if raw[idx : idx + 4] == b"\x0f\x00\xff\xff":
+            return raw[: idx + 2]
+    if len(raw) % 2 == 1:
+        return raw[:-1]
+    return raw
+
+
+def decode_fx3u_program(
+    ladder_bytes: bytes,
+    param_bytes: bytes | None = None,
+) -> Fx3uProgramInfo:
+    """Decode Easycon FX3UE compiled ladder bytecode starting at `0x805C`."""
+    trimmed = trim_fx3u_ladder_bytes(ladder_bytes)
+    if len(trimmed) < 2 or len(trimmed) % 2 != 0:
+        raise PlcProtocolError(
+            f"Unexpected FX3U ladder program size ({len(trimmed)} bytes; expected non-empty even length)."
+        )
+
+    words = list(struct.unpack(f"<{len(trimmed) // 2}H", trimmed))
+    params = decode_fx3u_parameters(param_bytes) if param_bytes is not None else None
+
+    instructions: list[Fx3uInstruction] = []
+    mnemonics: list[str] = []
+    unknown_count = 0
+
+    def add_insn(
+        step: int,
+        consumed_words: list[int],
+        kind: str,
+        mnemonic: str,
+        operands: list[str] | None = None,
+    ) -> None:
+        ops = operands or []
+        instructions.append(
+            Fx3uInstruction(
+                step=step,
+                byte_offset=step * 2,
+                raw_hex=" ".join(f"{w:04X}" for w in consumed_words),
+                kind=kind,
+                mnemonic=mnemonic,
+                operands=ops,
+            )
+        )
+        mnemonics.append(f"{mnemonic} {' '.join(ops)}".strip())
+
+    idx = 0
+    total_steps = len(words)
+    while idx < total_steps:
+        step = idx
+        w = words[idx]
+
+        if w == 0x000F:
+            add_insn(step, [w], "END", "END")
+            idx += 1
+            continue
+
+        if w == 0x0000:
+            add_insn(step, [w], "NOP", "NOP")
+            idx += 1
+            continue
+
+        if w in _STACK_OPS:
+            add_insn(step, [w], "BASIC", _STACK_OPS[w])
+            idx += 1
+            continue
+
+        if w in _EXT_BIT_OPS and idx + 1 < total_steps:
+            op_word = words[idx + 1]
+            decoded = _decode_ext_bit_word(op_word)
+            mnem = _EXT_BIT_OPS[w]
+            if decoded is None:
+                unknown_count += 1
+                add_insn(step, [w, op_word], "UNKNOWN", mnem, [f"EXTBIT_0x{op_word:04X}"])
+            else:
+                add_insn(step, [w, op_word], "EXT_BIT", mnem, [decoded])
+            idx += 2
+            continue
+
+        top_nibble = (w >> 12) & 0xF
+        if top_nibble in _BASIC_BIT_PREFIXES:
+            pref = _BASIC_BIT_PREFIXES[top_nibble]
+            add_insn(step, [w], "BASIC", pref, [_decode_bit12(w & 0x0FFF)])
+            idx += 1
+            continue
+
+        if 0x0600 <= w <= 0x06FF and idx + 2 < total_steps:
+            op_str, ok = _decode_op16(words[idx + 1], words[idx + 2])
+            if not ok:
+                unknown_count += 1
+            add_insn(
+                step,
+                words[idx : idx + 3],
+                "TIMER",
+                "OUT",
+                [f"T{w - 0x0600}", op_str],
+            )
+            idx += 3
+            continue
+
+        if 0x0E00 <= w <= 0x0EFF:
+            cnum = w - 0x0E00
+            if cnum >= 200 and idx + 4 < total_steps:
+                op_str, ok = _decode_op32(
+                    words[idx + 1], words[idx + 2], words[idx + 3], words[idx + 4]
+                )
+                if not ok:
+                    unknown_count += 1
+                add_insn(step, words[idx : idx + 5], "COUNTER", "OUT", [f"C{cnum}", op_str])
+                idx += 5
+                continue
+            if cnum < 200 and idx + 2 < total_steps:
+                op_str, ok = _decode_op16(words[idx + 1], words[idx + 2])
+                if not ok:
+                    unknown_count += 1
+                add_insn(step, words[idx : idx + 3], "COUNTER", "OUT", [f"C{cnum}", op_str])
+                idx += 3
+                continue
+
+        base_op = w & 0xEFFF
+        is_pulse = bool(w & 0x1000)
+        if 0x0010 <= base_op <= 0x03FF:
+            is32 = bool(base_op & 1)
+            fnc = (base_op - 0x0010) // 2
+            spec = FX3U_FNC_SPECS.get(fnc)
+            if spec is not None:
+                fname, nargs = spec
+                words_per_op = 4 if is32 else 2
+                needed = 1 + nargs * words_per_op
+                if idx + needed <= total_steps:
+                    ops: list[str] = []
+                    cur = idx + 1
+                    for _ in range(nargs):
+                        if is32:
+                            op_str, ok = _decode_op32(
+                                words[cur], words[cur + 1], words[cur + 2], words[cur + 3]
+                            )
+                            cur += 4
+                        else:
+                            op_str, ok = _decode_op16(words[cur], words[cur + 1])
+                            cur += 2
+                        if not ok:
+                            unknown_count += 1
+                        ops.append(op_str)
+
+                    mnem = fname
+                    if is32 and not mnem.startswith("E"):
+                        mnem = "D" + mnem
+                    if is_pulse and not mnem.endswith("P"):
+                        mnem = mnem + "P"
+                    add_insn(step, words[idx : idx + needed], "APPLIED", mnem, ops)
+                    idx = cur
+                    continue
+
+        unknown_count += 1
+        add_insn(step, [w], "UNKNOWN", f"UNK_0x{w:04X}")
+        idx += 1
+
+    notes: list[str] = [
+        f"Decoded {len(instructions)} instructions across {total_steps} steps ({len(trimmed)} bytes) "
+        f"starting at E01 0x{LADDER_BASE_ADDR:04X}."
+    ]
+    return Fx3uProgramInfo(
+        total_bytes=len(trimmed),
+        total_steps=total_steps,
+        instruction_count=len(instructions),
+        unknown_count=unknown_count,
+        parameters=params,
+        instructions=instructions,
+        mnemonics=mnemonics,
+        notes=notes,
+    )
+
+
+def summarize_program_for_backup(program: Fx3uProgramInfo) -> dict[str, Any]:
+    """Return a compact JSON-serializable summary of a decoded Fx3uProgramInfo."""
+    return program.model_dump(mode="json")

@@ -11,6 +11,8 @@ import openplc.drivers  # noqa: F401 - ensures built-in drivers register
 from openplc.core.driver import PlcDriverError
 from openplc.core.models import PlcMode
 from openplc.core.registry import registry
+from openplc.drivers.easycon.fx3ue import EasyconFX3UEDriver
+from openplc.drivers.easycon.transport import DEFAULT_EASYCON_HOST, DEFAULT_EASYCON_PORT
 from openplc.drivers.omron.cp1e import OmronCP1EDriver
 from openplc.drivers.omron.usb_transport import OMRON_CP1E_PID, OMRON_VID, inspect_usb_device
 
@@ -118,6 +120,117 @@ def omron_write_bit(
             "Set confirm=True explicitly after verifying target bit and safety."
         )
     with OmronCP1EDriver() as plc:
+        return plc.write_bit(area=area, word=word, bit=bit, value=value, dry_run=False).model_dump(
+            mode="json"
+        )
+
+
+@mcp.tool()
+def easycon_get_info(
+    host: str = DEFAULT_EASYCON_HOST,
+    port: int = DEFAULT_EASYCON_PORT,
+) -> dict[str, Any]:
+    """Read Easycon FX3UE controller model, firmware, RTC, IP, and MAC via TCP 5556 (E00)."""
+    with EasyconFX3UEDriver(host=host, port=port) as plc:
+        return plc.get_info().model_dump(mode="json")
+
+
+@mcp.tool()
+def easycon_get_status(
+    host: str = DEFAULT_EASYCON_HOST,
+    port: int = DEFAULT_EASYCON_PORT,
+) -> dict[str, Any]:
+    """Read Easycon FX3UE operating mode (RUN/PROGRAM) and fault flags (M8000../D8061..)."""
+    with EasyconFX3UEDriver(host=host, port=port) as plc:
+        return plc.get_status().model_dump(mode="json")
+
+
+@mcp.tool()
+def easycon_read_memory(
+    area: str,
+    address: int,
+    count: int = 1,
+    host: str = DEFAULT_EASYCON_HOST,
+    port: int = DEFAULT_EASYCON_PORT,
+) -> dict[str, Any]:
+    """Read registers or bit-packed words from an Easycon FX3UE area (D, SD, T, C, C32, M, SM, X, Y, S, CC)."""
+    with EasyconFX3UEDriver(host=host, port=port) as plc:
+        return plc.read_memory(area=area, address=address, count=count).model_dump(mode="json")
+
+
+@mcp.tool()
+def easycon_read_bit(
+    area: str,
+    word: int,
+    bit: int,
+    host: str = DEFAULT_EASYCON_HOST,
+    port: int = DEFAULT_EASYCON_PORT,
+) -> dict[str, Any]:
+    """Read a single boolean bit (0..15) from an Easycon FX3UE bit-addressable area (M, SM, X, Y, S, CC)."""
+    with EasyconFX3UEDriver(host=host, port=port) as plc:
+        state = plc.read_bit(area=area, word=word, bit=bit)
+    return {"area": area.upper(), "word": word, "bit": bit, "value": state}
+
+
+@mcp.tool()
+def easycon_read_ladder(
+    host: str = DEFAULT_EASYCON_HOST,
+    port: int = DEFAULT_EASYCON_PORT,
+) -> dict[str, Any]:
+    """Read and decode the compiled ladder program from an Easycon FX3UE PLC (E01 0x805C)."""
+    with EasyconFX3UEDriver(host=host, port=port) as plc:
+        return plc.read_ladder().model_dump(mode="json")
+
+
+@mcp.tool()
+def easycon_backup_program(
+    path: str,
+    host: str = DEFAULT_EASYCON_HOST,
+    port: int = DEFAULT_EASYCON_PORT,
+) -> dict[str, Any]:
+    """Back up Easycon FX3UE compiled ladder (.bin + .json sidecar) read-only."""
+    with EasyconFX3UEDriver(host=host, port=port) as plc:
+        return plc.backup_program(Path(path))
+
+
+@mcp.tool()
+def easycon_write_memory(
+    area: str,
+    address: int,
+    values: list[int],
+    host: str = DEFAULT_EASYCON_HOST,
+    port: int = DEFAULT_EASYCON_PORT,
+    confirm: bool = False,
+) -> dict[str, Any]:
+    """Write registers to an Easycon FX3UE memory area. Refuses live writes unless confirm=True."""
+    if not confirm:
+        raise PlcDriverError(
+            "Refusing live Easycon PLC memory write without confirm=True. "
+            "Set confirm=True explicitly after verifying target area and values."
+        )
+    with EasyconFX3UEDriver(host=host, port=port) as plc:
+        return plc.write_memory(area=area, address=address, values=values, dry_run=False).model_dump(
+            mode="json"
+        )
+
+
+@mcp.tool()
+def easycon_write_bit(
+    area: str,
+    word: int,
+    bit: int,
+    value: bool,
+    host: str = DEFAULT_EASYCON_HOST,
+    port: int = DEFAULT_EASYCON_PORT,
+    confirm: bool = False,
+) -> dict[str, Any]:
+    """Write a single boolean bit (0..15) in an Easycon FX3UE area. Refuses live writes unless confirm=True."""
+    if not confirm:
+        raise PlcDriverError(
+            "Refusing live Easycon PLC bit write without confirm=True. "
+            "Set confirm=True explicitly after verifying target bit and safety."
+        )
+    with EasyconFX3UEDriver(host=host, port=port) as plc:
         return plc.write_bit(area=area, word=word, bit=bit, value=value, dry_run=False).model_dump(
             mode="json"
         )

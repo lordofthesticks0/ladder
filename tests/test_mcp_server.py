@@ -6,6 +6,8 @@ import pytest
 
 from openplc.core.driver import PlcDriverError
 from openplc.mcp_server import (
+    easycon_write_bit,
+    easycon_write_memory,
     mcp,
     omron_restore_um,
     omron_write_bit,
@@ -28,6 +30,14 @@ def test_mcp_server_registers_expected_tools() -> None:
         "omron_write_memory",
         "omron_read_bit",
         "omron_write_bit",
+        "easycon_get_info",
+        "easycon_get_status",
+        "easycon_read_memory",
+        "easycon_read_bit",
+        "easycon_read_ladder",
+        "easycon_backup_program",
+        "easycon_write_memory",
+        "easycon_write_bit",
     }
     assert expected.issubset(names)
 
@@ -41,3 +51,9 @@ def test_mcp_write_tools_require_explicit_confirm() -> None:
 
     with pytest.raises(PlcDriverError, match="confirm=True"):
         omron_restore_um("backups/cp1e_original.bin", confirm=False)
+
+    with pytest.raises(PlcDriverError, match="confirm=True"):
+        easycon_write_memory("D", 0, [1], confirm=False)
+
+    with pytest.raises(PlcDriverError, match="confirm=True"):
+        easycon_write_bit("M", 0, 0, True, confirm=False)

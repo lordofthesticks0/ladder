@@ -49,6 +49,18 @@ Mnemonics:
   002: END(001)
 ```
 
+### Easycon FX3UE Subcommands (`openplc easycon ...`)
+
+| Command | Description | Options |
+| :--- | :--- | :--- |
+| `openplc easycon probe` | Run read-only TCP `5556` probes and save JSON trace to `captures/` | `--host`, `--port`, `--captures-dir`, `--timeout` |
+| `openplc easycon info` | Read CPU model, firmware, RTC, IP, MAC, and scan time (`E00 0x8000`) | `--host`, `--port` |
+| `openplc easycon status` | Read CPU mode (`run`/`program`) and fault flags (`M8000..`, `D8061..`) | `--host`, `--port` |
+| `openplc easycon read <AREA> <ADDR>` | Read registers or bit-packed words (`D`, `SD`, `T`, `C`, `C32`, `M`, `SM`, `X`, `Y`, `S`, `CC`) | `--count / -c`, `--host`, `--port` |
+| `openplc easycon write <AREA> <ADDR> <VALS...>` | Write registers via `E10` (dry-run unless `--yes` is passed) | `--yes`, `--host`, `--port` |
+| `openplc easycon ladder` | Read & decode compiled FX3U ladder (`E01 0x805C`) | `--json`, `--raw`, `--limit`, `--host`, `--port` |
+| `openplc easycon backup <PATH>` | Back up compiled ladder (`.bin` + `.json` sidecar) read-only | `--host`, `--port` |
+
 ---
 
 ## 2. MCP Server Reference (`openplc-mcp`)
@@ -70,6 +82,14 @@ The MCP server (`src/openplc/mcp_server.py`) uses `mcp.server.mcpserver.MCPServe
 | `omron_read_bit` | `area: str`, `word: int`, `bit: int` | No | CP1E bounds-checked |
 | `omron_write_memory` | `area: str`, `address: int`, `values: list[int]`, `confirm: bool = False` | **Yes** | Refuses unless `confirm=True`; CP1E bounds-checked |
 | `omron_write_bit` | `area: str`, `word: int`, `bit: int`, `value: bool`, `confirm: bool = False` | **Yes** | Refuses unless `confirm=True`; CP1E bounds-checked |
+| `easycon_get_info` | `host="192.168.1.10"`, `port=5556` | No | Read-only (`E00 0x8000`) |
+| `easycon_get_status` | `host="192.168.1.10"`, `port=5556` | No | Read-only (`M8000..` / `D8061..`) |
+| `easycon_read_memory` | `area: str`, `address: int`, `count: int = 1`, `host`, `port` | No | FX3U bounds-checked |
+| `easycon_read_bit` | `area: str`, `word: int`, `bit: int`, `host`, `port` | No | FX3U bounds-checked |
+| `easycon_read_ladder` | `host="192.168.1.10"`, `port=5556` | No | Read-only (`E01 0x805C`) |
+| `easycon_backup_program` | `path: str`, `host="192.168.1.10"`, `port=5556` | No | Read-only from PLC; writes local `.bin`/`.json` |
+| `easycon_write_memory` | `area`, `address`, `values`, `host`, `port`, `confirm: bool = False` | **Yes** | Refuses unless `confirm=True`; rejects read-only `X` |
+| `easycon_write_bit` | `area`, `word`, `bit`, `value`, `host`, `port`, `confirm: bool = False` | **Yes** | Refuses unless `confirm=True`; rejects read-only `X` |
 
 ### Example MCP Client Configuration
 
