@@ -30,7 +30,8 @@ def test_fins_header_roundtrip() -> None:
 
 def test_build_fins_commands() -> None:
     hdr = FinsHeader(sid=0x05)
-    assert build_controller_data_read(hdr) == hdr.to_bytes() + b"\x05\x01\x00"
+    assert build_controller_data_read(hdr) == hdr.to_bytes() + b"\x05\x01"
+    assert build_controller_data_read(hdr, detail=0x00) == hdr.to_bytes() + b"\x05\x01\x00"
     assert build_controller_status_read(hdr) == hdr.to_bytes() + b"\x06\x01"
     assert build_memory_area_read(0x82, 100, count=2, bit=0, header=hdr) == (
         hdr.to_bytes() + bytes([0x01, 0x01, 0x82, 0x00, 0x64, 0x00, 0x00, 0x02])

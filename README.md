@@ -1,33 +1,47 @@
 # openplc
 
-A universal interface for communicating with and working on industrial PLCs—designed for both developers and AI agents, built incrementally one PLC family at a time.
+A universal, OS-agnostic interface for communicating with and working on industrial PLCs—designed for both developers and AI agents, built incrementally one PLC family at a time.
 
 ## Current Target
 
-- **Model:** Omron CP1E-E20SDR-A
-- **Interface:** USB (`VID_0590`, `PID_005B` — `OMRON SYSMAC PLC Device`)
+- **Model:** Omron CP1E-E20SDR-A (live-verified over USB)
+- **Interface:** USB (`VID_0590`, `PID_005B` — `OMRON-PLC`, Bulk IN `0x82` / Bulk OUT `0x01`)
+- **Protocol:** FINS encapsulated in Omron Toolbus `0xAB` framing (`AB <len16_be> <FINS> <sum16_be>`)
 - **Notes:** See [docs/omron-cp1e-e20sdr-a.md](docs/omron-cp1e-e20sdr-a.md)
 
 ## Architecture
 
-- **`src/openplc/core/`** — Vendor-agnostic PLC models (`PlcInfo`, `PlcStatus`, `ReadResult`, `WriteResult`, `DiscoveredDevice`), abstract `PlcTransport` / `PlcDriver`, `DriverRegistry`, and Windows PnP diagnostics.
-- **`src/openplc/drivers/omron/`** — Omron CP1E-E20SDR-A memory map, pure-Python FINS encoder/decoder (`05 01`, `06 01`, `01 01`, `01 02`, `04 01`, `04 02`), `0xAB` USB framing profiles + read-only probe planner, and `pyusb`/`libusb` bulk transport.
+- **`src/openplc/core/`** — Vendor-agnostic PLC models (`PlcInfo`, `PlcStatus`, `ReadResult`, `WriteResult`, `DiscoveredDevice`), abstract `PlcTransport` / `PlcDriver`, `DriverRegistry`, and OS-agnostic USB host diagnostics (`host_usb.py` for Linux sysfs/udev, macOS IORegistry, and Windows PnP).
+- **`src/openplc/drivers/omron/`** — Omron CP1E-E20SDR-A memory map, pure-Python FINS encoder/decoder (`05 01`, `06 01`, `01 01`, `01 02`, `04 01`, `04 02`), verified Toolbus `0xAB` USB framing + read-only probe planner, and `pyusb`/`libusb` bulk transport.
 - **`src/openplc/cli.py`** — Typer CLI (`openplc`) for discovery, USB descriptor inspection, read-only protocol probing, and memory read/write.
-- **`src/openplc/mcp_server.py`** — FastMCP stdio server (`openplc-mcp`) exposing structured PLC tools to AI agents, with explicit `confirm=True` safety guards on all writes.
+- **`src/openplc/mcp_server.py`** — FastMCP (`MCPServer`) stdio server (`openplc-mcp`) exposing structured PLC tools to AI agents, with explicit `confirm=True` safety guards on all writes.
+
+## Cross-Platform USB Setup
+
+`openplc` uses `pyusb` + `libusb` across Windows, Linux, and macOS:
+
+- **Linux:** Add a `udev` rule so non-root users can open the Omron USB device, then reload rules:
+  ```text
+  SUBSYSTEM=="usb", ATTRS{idVendor}=="0590", ATTRS{idProduct}=="005b", MODE="0660", GROUP="plugdev"
+  ```
+- **macOS:** Ensure `libusb` is available (`brew install libusb`, or bundled via `libusb-package`).
+- **Windows:** Bind Microsoft's signed inbox **WinUSB** driver to `OMRON-PLC` (`0590:005B`) via **Zadig** (`Options -> List All Devices -> OMRON-PLC -> WinUSB -> Replace Driver`). This keeps Windows Memory Integrity (HVCI) enabled.
 
 ## Quick Start
 
-```powershell
+```bash
 uv sync --python 3.12
 uv run openplc discover
 uv run openplc omron inspect
+uv run openplc omron info
+uv run openplc omron status
 ```
 
 ### CLI Commands
 
-- `uv run openplc discover [--json]` — Discover connected PLCs and report Windows/libusb readiness.
+- `uv run openplc discover [--json]` — Discover connected PLCs and report OS/libusb readiness.
 - `uv run openplc omron inspect [--json]` — Inspect USB descriptors, bulk endpoints, and driver state for `0590:005B`.
-- `uv run openplc omron probe` — Run safe read-only FINS `05 01` framing probes and log hex traces under `captures/`.
+- `uv run openplc omron probe [--timeout 300]` — Run safe read-only USB framing probes and log hex traces under `captures/`.
 - `uv run openplc omron info` — Read CPU model and firmware version (`FINS 05 01`).
 - `uv run openplc omron status` — Read CPU operating mode (`RUN`/`MONITOR`/`PROGRAM`) and error flags (`FINS 06 01`).
 - `uv run openplc omron read DM 0 --count 4` — Read 4 words from `D0..D3`.
@@ -37,7 +51,7 @@ uv run openplc omron inspect
 
 Start the stdio MCP server with:
 
-```powershell
+```bash
 uv run openplc-mcp
 ```
 
@@ -48,5 +62,5 @@ Exposed tools: `discover_plcs`, `omron_inspect_usb`, `omron_get_info`, `omron_ge
 - `src/openplc/` — Core abstractions, Omron CP1E driver, CLI, and MCP server
 - `tests/` — Unit tests (`uv run pytest -v`)
 - `docs/` — Hardware notes, USB descriptors, and protocol specifications
-- `captures/` — USB packet captures and probe logs (`.pcap`/`.pcapng`/`.bin`/`.log` gitignored)
+- `captures/` — USB packet captures and probe logs (`.pcap`/`.pcapng`/`.bin`/`.json`/`.log` gitignored)
 - `tools/` — Ad-hoc research scripts

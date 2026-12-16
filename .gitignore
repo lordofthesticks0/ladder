@@ -21,6 +21,7 @@ build/
 captures/*.pcap
 captures/*.pcapng
 captures/*.bin
+captures/*.json
 *.log
 
 # IDE / OS

@@ -6,15 +6,19 @@ from openplc.core.driver import PlcProtocolError, PlcTransport
 from openplc.core.models import PlcMode
 from openplc.drivers.omron.cp1e import OmronCP1EDriver
 from openplc.drivers.omron.fins import FinsHeader
-from openplc.drivers.omron.usb_framing import OmronAbFraming
+from openplc.drivers.omron.usb_framing import OmronToolbusFraming
 
 
 class MockCp1eTransport(PlcTransport):
-    """In-memory mock transport simulating an Omron CP1E-E20SDR-A over 0xAB USB framing."""
+    """In-memory mock transport simulating an Omron CP1E-E20SDR-A over Toolbus 0xAB framing."""
 
     def __init__(self) -> None:
         self._open = False
-        self.framing = OmronAbFraming()
+        self.framing = OmronToolbusFraming(
+            name="toolbus_p2_sum_all",
+            length_offset=2,
+            checksum_mode="sum16_be_all",
+        )
         self.dm: dict[int, int] = {0: 0x002A, 1: 0x1234}
         self.cio_bits: dict[tuple[int, int], bool] = {(100, 0): True}
 

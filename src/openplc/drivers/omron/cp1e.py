@@ -7,6 +7,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from openplc.core.driver import PlcDriver, PlcProtocolError, PlcTransport
+from openplc.core.host_usb import query_host_usb_devices
 from openplc.core.models import (
     DiscoveredDevice,
     PlcInfo,
@@ -16,7 +17,6 @@ from openplc.core.models import (
     TransportType,
     WriteResult,
 )
-from openplc.core.pnp_windows import diagnose_omron_pnp_device, query_omron_pnp_devices
 from openplc.core.registry import registry
 from openplc.drivers.omron.fins import (
     FinsHeader,
@@ -32,8 +32,9 @@ from openplc.drivers.omron.fins import (
 from openplc.drivers.omron.memory_map import validate_cp1e_address
 from openplc.drivers.omron.usb_framing import (
     DEFAULT_PROBE_PROFILES,
-    OmronAbFraming,
+    OmronToolbusFraming,
     UsbFraming,
+    build_extended_read_only_probe_plan,
     build_read_only_probe_plan,
     format_hex_dump,
 )
@@ -61,7 +62,11 @@ class OmronCP1EDriver(PlcDriver):
         transport_type: TransportType = TransportType.USB,
     ) -> None:
         self.transport: PlcTransport = transport or OmronUsbTransport()
-        self.framing: UsbFraming = framing or OmronAbFraming()
+        self.framing: UsbFraming = framing or OmronToolbusFraming(
+            name="toolbus_p2_sum_all",
+            length_offset=2,
+            checksum_mode="sum16_be_all",
+        )
         self.fins_header: FinsHeader = fins_header or FinsHeader()
         self.transport_type = transport_type
         self._sid = self.fins_header.sid
@@ -84,48 +89,59 @@ class OmronCP1EDriver(PlcDriver):
     @classmethod
     def discover(cls) -> list[DiscoveredDevice]:
         devices: list[DiscoveredDevice] = []
-        pnp_devices = query_omron_pnp_devices()
         usb_desc = inspect_usb_device(OMRON_VID, OMRON_CP1E_PID)
-
-        if pnp_devices:
-            for pnp in pnp_devices:
-                ready, summary, notes = diagnose_omron_pnp_device(pnp)
-                if usb_desc.accessible and not ready:
-                    ready = True
-                    summary = "Accessible via libusb."
-                devices.append(
-                    DiscoveredDevice(
-                        vendor=cls.vendor,
-                        model_hint="CP1E / SYSMAC PLC",
-                        driver_name=cls.name,
-                        transport=TransportType.USB,
-                        identifier=pnp.pnp_device_id,
-                        friendly_name=pnp.name,
-                        vid=pnp.vid,
-                        pid=pnp.pid,
-                        driver_service=pnp.service,
-                        windows_status=pnp.status,
-                        windows_error_code=pnp.error_code,
-                        ready=ready,
-                        diagnostics=summary,
-                        notes=notes,
-                    )
-                )
-            return devices
+        host_devices = query_host_usb_devices(vid=OMRON_VID, pid=OMRON_CP1E_PID)
 
         if usb_desc.accessible:
+            host_meta = host_devices[0] if host_devices else None
+            friendly = (
+                usb_desc.product
+                or (host_meta.name if host_meta else None)
+                or "OMRON SYSMAC PLC Device"
+            )
+            identifier = (
+                host_meta.identifier
+                if host_meta
+                else f"USB:{usb_desc.vendor_hex}:{usb_desc.product_hex}"
+            )
+            driver_svc = host_meta.driver_service if host_meta else "libusb"
             devices.append(
                 DiscoveredDevice(
                     vendor=cls.vendor,
-                    model_hint=usb_desc.product or "CP1E / SYSMAC PLC",
+                    model_hint="CP1E / SYSMAC PLC",
                     driver_name=cls.name,
                     transport=TransportType.USB,
-                    identifier=f"USB:{usb_desc.vendor_hex}:{usb_desc.product_hex}",
-                    friendly_name=usb_desc.product or "OMRON SYSMAC PLC Device",
+                    identifier=identifier,
+                    friendly_name=friendly,
                     vid=usb_desc.vendor_id,
                     pid=usb_desc.product_id,
+                    driver_service=driver_svc,
+                    windows_status="OK" if host_meta and host_meta.platform == "win32" else None,
+                    windows_error_code=host_meta.error_code if host_meta else None,
                     ready=True,
-                    diagnostics="Accessible via libusb.",
+                    diagnostics=f"Accessible via libusb ({len(usb_desc.endpoints)} endpoints).",
+                    notes=host_meta.notes if host_meta else [],
+                )
+            )
+            return devices
+
+        for host_dev in host_devices:
+            devices.append(
+                DiscoveredDevice(
+                    vendor=cls.vendor,
+                    model_hint="CP1E / SYSMAC PLC",
+                    driver_name=cls.name,
+                    transport=TransportType.USB,
+                    identifier=host_dev.identifier,
+                    friendly_name=host_dev.name,
+                    vid=host_dev.vid,
+                    pid=host_dev.pid,
+                    driver_service=host_dev.driver_service,
+                    windows_status="Error" if host_dev.error_code else None,
+                    windows_error_code=host_dev.error_code,
+                    ready=host_dev.ready,
+                    diagnostics=host_dev.diagnostics,
+                    notes=host_dev.notes,
                 )
             )
         return devices
@@ -265,40 +281,103 @@ class OmronCP1EDriver(PlcDriver):
 
     def probe_framing(
         self,
-        profiles: tuple[UsbFraming, ...] = DEFAULT_PROBE_PROFILES,
+        profiles: tuple[UsbFraming, ...] | None = None,
         capture_dir: Path | None = None,
-        timeout_ms: int = 1500,
+        timeout_ms: int = 300,
+        extended: bool = True,
+        stop_on_reply: bool = True,
     ) -> list[ProbeAttempt]:
-        """Run read-only FINS 05 01 probes across candidate USB framing profiles."""
-        hdr = self._next_header()
-        plan = build_read_only_probe_plan(profiles=profiles, header=hdr)
+        """Run read-only probes across candidate USB framing profiles."""
+        if hasattr(self.transport, "drain_in"):
+            self.transport.drain_in(timeout_ms=50)
+
+        if profiles is not None:
+            hdr = self._next_header()
+            plan: list[tuple[str, UsbFraming | None, bytes]] = [
+                (p.name, p, tx) for p, tx in build_read_only_probe_plan(profiles=profiles, header=hdr)
+            ]
+        elif extended:
+            plan = build_extended_read_only_probe_plan(sid_start=(self._sid + 1) & 0xFF)
+            self._sid = (self._sid + len(plan) + 1) & 0xFF
+        else:
+            hdr = self._next_header()
+            plan = [
+                (p.name, p, tx)
+                for p, tx in build_read_only_probe_plan(profiles=DEFAULT_PROBE_PROFILES, header=hdr)
+            ]
+
         attempts: list[ProbeAttempt] = []
 
-        for profile, tx_bytes in plan:
+        for label, profile, tx_bytes in plan:
+            rx_bytes: bytes | None = None
             try:
                 rx_bytes = self.transport.exchange(tx_bytes, timeout_ms=timeout_ms)
-                unwrapped = profile.unwrap(rx_bytes)
-                resp = parse_fins_response(unwrapped, expected_mrc=0x05, expected_src=0x01)
-                info = parse_controller_data_read(resp, transport=self.transport_type)
-                attempts.append(
-                    ProbeAttempt(
-                        profile_name=profile.name,
-                        request_hex=tx_bytes.hex(" "),
-                        response_hex=rx_bytes.hex(" "),
-                        success=True,
-                        parsed_summary=f"model={info.model}, fw={info.firmware_version}",
+                if profile is None:
+                    attempts.append(
+                        ProbeAttempt(
+                            profile_name=label,
+                            request_hex=tx_bytes.hex(" "),
+                            response_hex=rx_bytes.hex(" "),
+                            success=bool(rx_bytes),
+                            parsed_summary=f"raw_reply ({len(rx_bytes)} bytes)",
+                        )
                     )
-                )
+                else:
+                    unwrapped = profile.unwrap(rx_bytes)
+                    if label.startswith("hostlink_ms") or label.startswith("hostlink_mm"):
+                        summary = unwrapped.decode("ascii", errors="replace")
+                        attempts.append(
+                            ProbeAttempt(
+                                profile_name=label,
+                                request_hex=tx_bytes.hex(" "),
+                                response_hex=rx_bytes.hex(" "),
+                                success=True,
+                                parsed_summary=summary,
+                            )
+                        )
+                    else:
+                        if label.startswith("hostlink_fa"):
+                            attempts.append(
+                                ProbeAttempt(
+                                    profile_name=label,
+                                    request_hex=tx_bytes.hex(" "),
+                                    response_hex=rx_bytes.hex(" "),
+                                    success=True,
+                                    parsed_summary=unwrapped.decode("ascii", errors="replace"),
+                                )
+                            )
+                        else:
+                            resp = parse_fins_response(unwrapped)
+                            if (resp.mrc, resp.src) == (0x05, 0x01):
+                                info = parse_controller_data_read(resp, transport=self.transport_type)
+                                summary = f"model={info.model}, fw={info.firmware_version}"
+                            elif (resp.mrc, resp.src) == (0x06, 0x01):
+                                status = parse_controller_status_read(resp)
+                                summary = f"mode={status.mode.value}"
+                            else:
+                                summary = f"mrc=0x{resp.mrc:02X}, src=0x{resp.src:02X}, data={resp.data.hex(' ')}"
+                            attempts.append(
+                                ProbeAttempt(
+                                    profile_name=label,
+                                    request_hex=tx_bytes.hex(" "),
+                                    response_hex=rx_bytes.hex(" "),
+                                    success=True,
+                                    parsed_summary=summary,
+                                )
+                            )
             except Exception as exc:
                 attempts.append(
                     ProbeAttempt(
-                        profile_name=profile.name,
+                        profile_name=label,
                         request_hex=tx_bytes.hex(" "),
-                        response_hex=None,
+                        response_hex=rx_bytes.hex(" ") if rx_bytes is not None else None,
                         success=False,
                         error=str(exc),
                     )
                 )
+
+            if stop_on_reply and rx_bytes:
+                break
 
         if capture_dir is not None:
             capture_dir.mkdir(parents=True, exist_ok=True)
@@ -310,6 +389,11 @@ class OmronCP1EDriver(PlcDriver):
                     {
                         **attempt.model_dump(),
                         "request_dump": format_hex_dump(bytes.fromhex(attempt.request_hex)),
+                        "response_dump": (
+                            format_hex_dump(bytes.fromhex(attempt.response_hex))
+                            if attempt.response_hex
+                            else None
+                        ),
                     }
                     for attempt in attempts
                 ],

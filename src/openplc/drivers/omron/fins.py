@@ -99,7 +99,7 @@ class FinsHeader:
     da1: int = 0x00
     da2: int = 0x00
     sna: int = 0x00
-    sa1: int = 0x01
+    sa1: int = 0x00
     sa2: int = 0x00
     sid: int = 0x01
 
@@ -158,9 +158,14 @@ class FinsResponse:
         return FINS_END_CODES.get(masked, FINS_END_CODES.get(self.end_code, f"Unknown FINS end code 0x{self.end_code:04X}"))
 
 
-def build_controller_data_read(header: FinsHeader | None = None, detail: int = 0x00) -> bytes:
+def build_controller_data_read(
+    header: FinsHeader | None = None,
+    detail: int | None = None,
+) -> bytes:
     """Build FINS 05 01 (Controller Data Read) command frame."""
     hdr = (header or FinsHeader()).to_bytes()
+    if detail is None:
+        return hdr + bytes((0x05, 0x01))
     return hdr + bytes((0x05, 0x01, detail & 0xFF))
 
 

@@ -59,6 +59,9 @@ class UsbDeviceDescriptor(BaseModel):
     device_class: int | None = None
     device_subclass: int | None = None
     device_protocol: int | None = None
+    configuration_value: int | None = None
+    interface_number: int | None = None
+    alternate_setting: int | None = None
     endpoints: list[UsbEndpointInfo] = Field(default_factory=list)
     backend_available: bool = True
     accessible: bool = False

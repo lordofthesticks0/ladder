@@ -1,20 +1,22 @@
-"""PyUSB / libusb transport for Omron SYSMAC USB PLCs."""
+"""PyUSB / libusb transport for Omron SYSMAC USB PLCs (OS-agnostic)."""
 
 from __future__ import annotations
+
+import time
 
 import usb.core
 import usb.util
 
 from openplc.core.driver import PlcAccessDeniedError, PlcTransport, PlcTransportError
+from openplc.core.host_usb import diagnose_usb_access_failure
 from openplc.core.models import UsbDeviceDescriptor, UsbEndpointInfo
-from openplc.core.pnp_windows import diagnose_omron_pnp_device, query_omron_pnp_devices
 
 OMRON_VID = 0x0590
 OMRON_CP1E_PID = 0x005B
 
 
 def _get_libusb_backend():
-    """Return libusb1 backend from libusb-package when available."""
+    """Return libusb1 backend from libusb-package when available, else None (system libusb)."""
     try:
         import libusb_package
 
@@ -58,6 +60,8 @@ def inspect_usb_device(vid: int = OMRON_VID, pid: int = OMRON_CP1E_PID) -> UsbDe
 
     try:
         dev = usb.core.find(idVendor=vid, idProduct=pid, backend=backend)
+        if dev is not None:
+            base.backend_available = True
     except usb.core.NoBackendError as exc:
         base.backend_available = False
         base.error = f"No libusb backend available: {exc}"
@@ -67,15 +71,7 @@ def inspect_usb_device(vid: int = OMRON_VID, pid: int = OMRON_CP1E_PID) -> UsbDe
         return base
 
     if dev is None:
-        # Cross-check Windows PnP to explain why libusb could not enumerate it
-        pnp_matches = [
-            d for d in query_omron_pnp_devices() if d.vid == vid and d.pid == pid
-        ]
-        if pnp_matches:
-            _, summary, notes = diagnose_omron_pnp_device(pnp_matches[0])
-            base.error = f"Device present in Windows PnP but not accessible to libusb. {summary} {' '.join(notes)}"
-        else:
-            base.error = f"No USB device found matching VID=0x{vid:04X}, PID=0x{pid:04X}."
+        base.error = diagnose_usb_access_failure(vid=vid, pid=pid)
         return base
 
     base.bus = getattr(dev, "bus", None)
@@ -88,9 +84,17 @@ def inspect_usb_device(vid: int = OMRON_VID, pid: int = OMRON_CP1E_PID) -> UsbDe
     base.serial_number = _safe_usb_string(dev, getattr(dev, "iSerialNumber", 0))
 
     try:
-        cfg = dev.get_active_configuration()
+        try:
+            cfg = dev.get_active_configuration()
+        except usb.core.USBError:
+            cfg = dev[0]
+
+        base.configuration_value = getattr(cfg, "bConfigurationValue", None)
         endpoints: list[UsbEndpointInfo] = []
         for intf in cfg:
+            if base.interface_number is None:
+                base.interface_number = getattr(intf, "bInterfaceNumber", None)
+                base.alternate_setting = getattr(intf, "bAlternateSetting", None)
             for ep in intf:
                 direction = (
                     "IN"
@@ -108,14 +112,7 @@ def inspect_usb_device(vid: int = OMRON_VID, pid: int = OMRON_CP1E_PID) -> UsbDe
         base.endpoints = endpoints
         base.accessible = True
     except usb.core.USBError as exc:
-        pnp_matches = [
-            d for d in query_omron_pnp_devices() if d.vid == vid and d.pid == pid
-        ]
-        if pnp_matches:
-            _, summary, notes = diagnose_omron_pnp_device(pnp_matches[0])
-            base.error = f"USB descriptor read blocked ({exc}). {summary} {' '.join(notes)}"
-        else:
-            base.error = f"USB descriptor read failed ({exc}). Ensure WinUSB/libusbK driver is bound."
+        base.error = diagnose_usb_access_failure(vid=vid, pid=pid, usb_error=str(exc))
     finally:
         try:
             usb.util.dispose_resources(dev)
@@ -156,11 +153,7 @@ class OmronUsbTransport(PlcTransport):
             raise PlcTransportError(f"No libusb backend available: {exc}") from exc
 
         if dev is None:
-            desc = inspect_usb_device(self.vid, self.pid)
-            raise PlcAccessDeniedError(
-                desc.error
-                or f"Omron USB device 0x{self.vid:04X}:0x{self.pid:04X} could not be opened."
-            )
+            raise PlcAccessDeniedError(diagnose_usb_access_failure(vid=self.vid, pid=self.pid))
 
         try:
             try:
@@ -200,14 +193,14 @@ class OmronUsbTransport(PlcTransport):
             self._dev = dev
             self._ep_out = ep_out
             self._ep_in = ep_in
+            self.drain_in(timeout_ms=30)
         except PlcTransportError:
             usb.util.dispose_resources(dev)
             raise
         except usb.core.USBError as exc:
             usb.util.dispose_resources(dev)
-            desc = inspect_usb_device(self.vid, self.pid)
             raise PlcAccessDeniedError(
-                f"Failed to open Omron USB interface ({exc}). {desc.error or ''}".strip()
+                diagnose_usb_access_failure(vid=self.vid, pid=self.pid, usb_error=str(exc))
             ) from exc
 
     def close(self) -> None:
@@ -224,6 +217,23 @@ class OmronUsbTransport(PlcTransport):
         self._ep_in = None
         self._ep_out = None
 
+    def drain_in(self, timeout_ms: int = 50, read_size: int = 512) -> bytes:
+        """Read and discard any stale bytes (and ZLPs) waiting on the Bulk IN endpoint."""
+        if not self.is_open:
+            return b""
+        chunks: list[bytes] = []
+        deadline = time.monotonic() + max(0.25, timeout_ms / 1000.0 * 4)
+        while time.monotonic() < deadline:
+            try:
+                data = bytes(self._ep_in.read(read_size, timeout=timeout_ms))
+                if data:
+                    chunks.append(data)
+            except usb.core.USBTimeoutError:
+                break
+            except usb.core.USBError:
+                break
+        return b"".join(chunks)
+
     def exchange(self, payload: bytes, timeout_ms: int = 2000, read_size: int = 512) -> bytes:
         if not self.is_open:
             raise PlcTransportError("USB transport is not open. Call connect() first.")
@@ -234,8 +244,32 @@ class OmronUsbTransport(PlcTransport):
                 raise PlcTransportError(
                     f"Partial USB write: wrote {written} of {len(payload)} bytes."
                 )
-            raw = self._ep_in.read(read_size, timeout=timeout_ms)
-            return bytes(raw)
+
+            deadline = time.monotonic() + (timeout_ms / 1000.0)
+            buf = bytearray()
+
+            while True:
+                remaining_ms = max(1, int((deadline - time.monotonic()) * 1000))
+                chunk = bytes(self._ep_in.read(read_size, timeout=remaining_ms))
+                if not chunk:
+                    if time.monotonic() >= deadline:
+                        raise PlcTransportError(
+                            f"USB exchange timed out after {timeout_ms} ms (empty IN packets)."
+                        )
+                    continue
+
+                buf.extend(chunk)
+                # If this is an Omron Toolbus frame (0xAB <len16_be>), wait until full frame arrives
+                if buf[0] == 0xAB and len(buf) >= 3:
+                    expected_total = 3 + int.from_bytes(buf[1:3], "big")
+                    if len(buf) >= expected_total:
+                        break
+                    if time.monotonic() >= deadline:
+                        break
+                else:
+                    break
+
+            return bytes(buf)
         except usb.core.USBTimeoutError as exc:
             raise PlcTransportError(f"USB exchange timed out after {timeout_ms} ms: {exc}") from exc
         except usb.core.USBError as exc:

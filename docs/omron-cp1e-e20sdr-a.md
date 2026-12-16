@@ -4,38 +4,46 @@
 
 - **Manufacturer:** Omron
 - **Series / Model:** CP1E-E20SDR-A (20 I/O points: 12 DC inputs `CIO 0.00–0.11`, 8 relay outputs `CIO 100.00–100.07`, AC power supply, built-in USB Type-B peripheral port)
+- **Observed Live Firmware:** `01.1E` (`FINS 05 01`)
 - **Host Interface:** USB (`USB\VID_0590&PID_005B`)
 
-## Initial Windows Enumeration & Findings
+## Live USB Descriptors & Endpoints (Verified)
 
-- **Friendly Name:** `OMRON SYSMAC PLC Device`
-- **Bus Reported Description:** `OMRON-PLC`
-- **Instance ID:** `USB\VID_0590&PID_005B\5&262C6D84&0&1`
-- **Bound Driver Service:** `NSX_CUSB` (`oem56.inf`, Driver Version `1.0.7.0`, dated `2015-05-14`)
-- **Observed Status:** `Error` (`ConfigManagerErrorCode: 39`, `ProblemStatus: 3221225595`)
-- **Host Security State:** Windows Memory Integrity / HVCI is active (`SecurityServicesRunning: {2}`).
-- **CX-Programmer State:** Checked open `CX-Programmer` window — currently idle at an empty offline workspace (no project loaded, no active online connection).
+- **USB Version:** `0x0110` (USB 1.1, Self Powered)
+- **Manufacturer / Product Strings:** `OMRON` / `OMRON-PLC`
+- **Configuration / Interface:** `bConfigurationValue = 1`, `bInterfaceNumber = 0`, `bAlternateSetting = 0`, Vendor Specific (`0xFF / 0x00 / 0x00`)
+- **Endpoints:**
+  - `0x82` — Bulk **IN** (`wMaxPacketSize = 64`)
+  - `0x01` — Bulk **OUT** (`wMaxPacketSize = 64`)
+- **Bulk IN ZLP behavior:** The CP1E may return zero-length packets (`0` bytes) on Bulk IN before delivering the response frame. `OmronUsbTransport` drains stale packets on `open()` and skips empty IN packets within the exchange timeout until the full Toolbus frame arrives.
 
-### Why Code 39 Happens & Clean Resolution (Keep HVCI Enabled)
+## Verified USB Framing (`OmronToolbusFraming`)
 
-Omron's legacy `NSX_CUSB.sys` (2015) fails to load on Windows 11 systems with **Memory Integrity (HVCI)** enabled, resulting in **Code 39**. Because `NSX_CUSB` fails to initialize, neither CX-Programmer nor user-space `libusb` can open the USB interface until a signed, HVCI-compatible driver is bound.
+Live hardware probing confirmed the CP1E-E20SDR-A uses **Omron Toolbus 3-byte header + big-endian sum16 checksum** framing over the USB bulk pipes:
 
-**Recommended setup (preserves Windows Memory Integrity):**
-1. Download/launch **Zadig** (`zadig.akeo.ie`) and approve its Administrator UAC prompt.
-2. Enable **Options → List All Devices**.
-3. Select **OMRON SYSMAC PLC Device** (`0590:005B`).
-4. Choose Microsoft's signed inbox **WinUSB** driver as the target and click **Replace Driver**.
-5. Verify readiness with:
-   ```powershell
-   uv run openplc discover
-   uv run openplc omron inspect
-   ```
-6. Run read-only protocol framing probes:
-   ```powershell
-   uv run openplc omron probe
-   ```
+```text
+[ 0xAB ] [ len_hi, len_lo ] [ FINS frame (N bytes) ] [ sum16_hi, sum16_lo ]
+```
 
-> **Note:** Replacing `NSX_CUSB` with `WinUSB` enables direct user-space communication via `openplc` (`pyusb` + `libusb-package`). If you later need CX-Programmer to use Omron's driver again, you can uninstall the WinUSB driver in Device Manager (with "Attempt to remove the driver for this device" checked) or reinstall `Omrcomusb.inf` on a compatible host.
+- `len` (16-bit big-endian) = `N + 2` (FINS payload length + 2 checksum bytes).
+- `sum16` (16-bit big-endian) = arithmetic sum `& 0xFFFF` of all preceding bytes starting from `0xAB`.
+- Example verified live `05 01` exchange:
+  - **TX:** `ab 00 0e 80 00 02 00 00 00 00 00 00 02 05 01 01 43`
+  - **RX:** `ab 00 ae c0 00 02 00 00 00 00 00 00 02 05 01 00 00 43 50 31 45 2d 45 32 30 53 44 52 2d 41 ... 08 5b` (`CP1E-E20SDR-A`, FW `01.1E`)
+
+## Live Read-Only Verification Snapshot
+
+- `openplc omron info`: `model="CP1E-E20SDR-A"`, `firmware_version="01.1E"`, `series="CP1E"`
+- `openplc omron status`: `mode="run"`, `fatal_error=false`, `non_fatal_error=false`, `status_byte=0x01`
+- `openplc omron read CIO 0 --count 1`: `0x0000`
+- `openplc omron read CIO 100 --count 1`: `0x0000`
+- `openplc omron read DM 0 --count 4`: `[36799, 8515, 39340, 42502]` (`0x8FBF`, `0x2143`, `0x99AC`, `0xA606`)
+
+## Windows Driver Notes (Code 39 / HVCI & WinUSB)
+
+- **Original State:** Windows 11 with **Memory Integrity (HVCI)** enabled blocked Omron's legacy `NSX_CUSB.sys` (`oem56.inf`, v`1.0.7.0`, dated `2015-05-14`) with **Code 39**.
+- **Resolution (keeps HVCI ON):** Bound Microsoft's signed inbox **WinUSB** driver (`v6.1.7600.16385`) to `OMRON-PLC` (`0590:005B`) via **Zadig** (`Options -> List All Devices -> OMRON-PLC -> WinUSB -> Replace Driver`), yielding `Status=OK`, `Service=WinUSB`, `ConfigManagerErrorCode=0`.
+- **Linux / macOS:** See [README.md](../README.md) for `udev` rule and `libusb` setup; no proprietary kernel driver is needed on Linux or macOS.
 
 ## CP1E-E20SDR-A Memory Map & FINS Area Codes
 
@@ -47,7 +55,3 @@ Omron's legacy `NSX_CUSB.sys` (2015) fails to load on Windows 11 systems with **
 | `HR` | `H` | `0xB2` | `0x32` | `0..49` | Holding Relay Area |
 | `AR` | `A` | `0xB3` | `0x33` | `0..753` | Auxiliary Area |
 | `TIM` / `CNT` | `T`, `C` | `0x89` | `0x09` | `0..255` | Timer/Counter PV & flags |
-
-## USB Framing Notes (`0xAB` Wrapper)
-
-Once `WinUSB` is bound, `openplc omron probe` sends **read-only** FINS `05 01` (Controller Data Read) frames wrapped across candidate `0xAB` USB header profiles (`ab_len16_be`, `ab_len16_be_csum`, `ab_len16_le`, `ab_len8`, and `raw_fins`) and writes structured hex logs to `captures/` so we can confirm the exact wire framing returned by this CP1E-E20SDR-A firmware.

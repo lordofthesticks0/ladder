@@ -99,6 +99,12 @@ def omron_inspect(
     table.add_row("Product", desc.product or "-")
     table.add_row("Serial Number", desc.serial_number or "-")
     table.add_row(
+        "Config / Interface",
+        f"cfg={desc.configuration_value}, intf={desc.interface_number}, alt={desc.alternate_setting}"
+        if desc.configuration_value is not None
+        else "-",
+    )
+    table.add_row(
         "Endpoints",
         ", ".join(
             f"0x{ep.address:02X} ({ep.direction} {ep.transfer_type} {ep.max_packet_size}B)"
@@ -113,11 +119,22 @@ def omron_inspect(
 @omron_app.command("probe")
 def omron_probe(
     captures_dir: Path = typer.Option(Path("captures"), help="Directory to store JSON probe logs."),
+    timeout: int = typer.Option(300, "--timeout", min=50, help="USB read timeout per probe (ms)."),
+    stop_on_reply: bool = typer.Option(
+        True,
+        "--stop-on-reply/--no-stop-on-reply",
+        help="Stop immediately as soon as the PLC returns any bytes.",
+    ),
 ) -> None:
-    """Run read-only FINS 05 01 USB framing probes against a connected CP1E."""
+    """Run read-only USB framing probes against a connected CP1E."""
     try:
         with OmronCP1EDriver() as plc:
-            attempts = plc.probe_framing(capture_dir=captures_dir)
+            attempts = plc.probe_framing(
+                capture_dir=captures_dir,
+                timeout_ms=timeout,
+                extended=True,
+                stop_on_reply=stop_on_reply,
+            )
     except PlcDriverError as exc:
         console.print(f"[red]Probe aborted:[/red] {exc}")
         raise typer.Exit(code=1) from exc
@@ -125,11 +142,13 @@ def omron_probe(
     table = Table(title="Omron CP1E Read-Only USB Framing Probe")
     table.add_column("Profile", style="cyan")
     table.add_column("Success")
+    table.add_column("Reply Hex")
     table.add_column("Summary / Error")
     for attempt in attempts:
         status = "[green]YES[/green]" if attempt.success else "[red]NO[/red]"
+        reply_hex = attempt.response_hex or "-"
         detail = attempt.parsed_summary or attempt.error or "-"
-        table.add_row(attempt.profile_name, status, detail)
+        table.add_row(attempt.profile_name, status, reply_hex, detail)
     console.print(table)
 
 
