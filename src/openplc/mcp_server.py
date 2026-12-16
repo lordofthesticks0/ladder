@@ -1,0 +1,104 @@
+"""MCP server exposing universal PLC discovery and Omron CP1E tools for AI agents."""
+
+from __future__ import annotations
+
+from typing import Any
+
+from mcp.server.mcpserver import MCPServer
+
+import openplc.drivers  # noqa: F401 - ensures built-in drivers register
+from openplc.core.driver import PlcDriverError
+from openplc.core.registry import registry
+from openplc.drivers.omron.cp1e import OmronCP1EDriver
+from openplc.drivers.omron.usb_transport import OMRON_CP1E_PID, OMRON_VID, inspect_usb_device
+
+mcp = MCPServer("openplc")
+
+
+@mcp.tool()
+def discover_plcs() -> list[dict[str, Any]]:
+    """Discover connected PLCs across registered drivers and return readiness diagnostics."""
+    return [d.model_dump(mode="json") for d in registry.discover_all()]
+
+
+@mcp.tool()
+def omron_inspect_usb(vid: int = OMRON_VID, pid: int = OMRON_CP1E_PID) -> dict[str, Any]:
+    """Inspect USB descriptors, endpoints, and WinUSB/libusb accessibility for an Omron PLC."""
+    return inspect_usb_device(vid=vid, pid=pid).model_dump(mode="json")
+
+
+@mcp.tool()
+def omron_get_info() -> dict[str, Any]:
+    """Read Omron CP1E controller model and firmware version via FINS 05 01."""
+    with OmronCP1EDriver() as plc:
+        return plc.get_info().model_dump(mode="json")
+
+
+@mcp.tool()
+def omron_get_status() -> dict[str, Any]:
+    """Read Omron CP1E operating mode (RUN/MONITOR/PROGRAM) and error flags via FINS 06 01."""
+    with OmronCP1EDriver() as plc:
+        return plc.get_status().model_dump(mode="json")
+
+
+@mcp.tool()
+def omron_read_memory(area: str, address: int, count: int = 1) -> dict[str, Any]:
+    """Read one or more 16-bit words from an Omron CP1E memory area (CIO, DM, WR, HR, AR, TIM, CNT)."""
+    with OmronCP1EDriver() as plc:
+        return plc.read_memory(area=area, address=address, count=count).model_dump(mode="json")
+
+
+@mcp.tool()
+def omron_write_memory(
+    area: str,
+    address: int,
+    values: list[int],
+    confirm: bool = False,
+) -> dict[str, Any]:
+    """Write 16-bit words to an Omron CP1E memory area. Refuses live writes unless confirm=True."""
+    if not confirm:
+        raise PlcDriverError(
+            "Refusing live PLC memory write without confirm=True. "
+            "Set confirm=True explicitly after verifying target area and values."
+        )
+    with OmronCP1EDriver() as plc:
+        return plc.write_memory(area=area, address=address, values=values, dry_run=False).model_dump(
+            mode="json"
+        )
+
+
+@mcp.tool()
+def omron_read_bit(area: str, word: int, bit: int) -> dict[str, Any]:
+    """Read a single boolean bit (0..15) from an Omron CP1E bit-addressable area."""
+    with OmronCP1EDriver() as plc:
+        state = plc.read_bit(area=area, word=word, bit=bit)
+    return {"area": area.upper(), "word": word, "bit": bit, "value": state}
+
+
+@mcp.tool()
+def omron_write_bit(
+    area: str,
+    word: int,
+    bit: int,
+    value: bool,
+    confirm: bool = False,
+) -> dict[str, Any]:
+    """Write a single boolean bit (0..15) in an Omron CP1E. Refuses live writes unless confirm=True."""
+    if not confirm:
+        raise PlcDriverError(
+            "Refusing live PLC bit write without confirm=True. "
+            "Set confirm=True explicitly after verifying target bit and safety."
+        )
+    with OmronCP1EDriver() as plc:
+        return plc.write_bit(area=area, word=word, bit=bit, value=value, dry_run=False).model_dump(
+            mode="json"
+        )
+
+
+def main() -> None:
+    """Run the openplc MCP stdio server."""
+    mcp.run()
+
+
+if __name__ == "__main__":
+    main()

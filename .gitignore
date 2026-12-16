@@ -1,0 +1,30 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+.pytest_cache/
+
+# Node / JS
+node_modules/
+
+# Rust / C / C++
+target/
+build/
+*.o
+*.obj
+*.exe
+*.dll
+
+# Raw captures & large artifacts
+captures/*.pcap
+captures/*.pcapng
+captures/*.bin
+*.log
+
+# IDE / OS
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db

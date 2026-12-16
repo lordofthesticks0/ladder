@@ -1,0 +1,32 @@
+"""Tests for the openplc FastMCP server registration and safety guards."""
+
+import asyncio
+
+import pytest
+
+from openplc.core.driver import PlcDriverError
+from openplc.mcp_server import mcp, omron_write_bit, omron_write_memory
+
+
+def test_mcp_server_registers_expected_tools() -> None:
+    tools = asyncio.run(mcp.list_tools())
+    names = {tool.name for tool in tools}
+    expected = {
+        "discover_plcs",
+        "omron_inspect_usb",
+        "omron_get_info",
+        "omron_get_status",
+        "omron_read_memory",
+        "omron_write_memory",
+        "omron_read_bit",
+        "omron_write_bit",
+    }
+    assert expected.issubset(names)
+
+
+def test_mcp_write_tools_require_explicit_confirm() -> None:
+    with pytest.raises(PlcDriverError, match="confirm=True"):
+        omron_write_memory("DM", 0, [1], confirm=False)
+
+    with pytest.raises(PlcDriverError, match="confirm=True"):
+        omron_write_bit("CIO", 100, 0, True, confirm=False)

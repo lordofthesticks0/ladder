@@ -1,0 +1,202 @@
+"""Typer CLI for openplc discovery, Omron USB inspection, probing, and PLC I/O."""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+import typer
+from rich.console import Console
+from rich.table import Table
+
+import openplc.drivers  # noqa: F401 - ensures built-in drivers register
+from openplc.core.driver import PlcDriverError
+from openplc.core.registry import registry
+from openplc.drivers.omron.cp1e import OmronCP1EDriver
+from openplc.drivers.omron.usb_transport import OMRON_CP1E_PID, OMRON_VID, inspect_usb_device
+
+app = typer.Typer(
+    name="openplc",
+    help="Universal PLC interface for humans and AI agents.",
+    no_args_is_help=True,
+)
+omron_app = typer.Typer(
+    name="omron",
+    help="Omron CP1E / SYSMAC USB & FINS commands.",
+    no_args_is_help=True,
+)
+app.add_typer(omron_app, name="omron")
+
+console = Console()
+
+
+def _parse_int(token: str) -> int:
+    return int(token, 0)
+
+
+@app.command()
+def discover(
+    as_json: bool = typer.Option(False, "--json", help="Emit JSON output for automation."),
+) -> None:
+    """Discover connected PLCs and report driver readiness."""
+    devices = registry.discover_all()
+    if as_json:
+        typer.echo(json.dumps([d.model_dump(mode="json") for d in devices], indent=2))
+        return
+
+    if not devices:
+        console.print("[yellow]No supported PLC devices found.[/yellow]")
+        return
+
+    table = Table(title="Discovered PLC Devices")
+    table.add_column("Driver", style="cyan")
+    table.add_column("Name", style="bold")
+    table.add_column("VID:PID")
+    table.add_column("Service")
+    table.add_column("Ready")
+    table.add_column("Diagnostics")
+
+    for dev in devices:
+        vid_pid = (
+            f"{dev.vid:04X}:{dev.pid:04X}"
+            if dev.vid is not None and dev.pid is not None
+            else "-"
+        )
+        ready_str = "[green]YES[/green]" if dev.ready else "[red]NO[/red]"
+        table.add_row(
+            dev.driver_name,
+            dev.friendly_name,
+            vid_pid,
+            dev.driver_service or "-",
+            ready_str,
+            dev.diagnostics or "-",
+        )
+
+    console.print(table)
+    for dev in devices:
+        for note in dev.notes:
+            console.print(f"[dim]- {note}[/dim]")
+
+
+@omron_app.command("inspect")
+def omron_inspect(
+    vid: str = typer.Option(f"0x{OMRON_VID:04X}", help="USB Vendor ID (hex or decimal)."),
+    pid: str = typer.Option(f"0x{OMRON_CP1E_PID:04X}", help="USB Product ID (hex or decimal)."),
+    as_json: bool = typer.Option(False, "--json", help="Emit JSON output."),
+) -> None:
+    """Inspect USB descriptors, endpoints, and libusb/WinUSB readiness."""
+    desc = inspect_usb_device(vid=_parse_int(vid), pid=_parse_int(pid))
+    if as_json:
+        typer.echo(json.dumps(desc.model_dump(mode="json"), indent=2))
+        return
+
+    table = Table(title=f"Omron USB Inspection ({desc.vendor_hex}:{desc.product_hex})")
+    table.add_column("Field", style="cyan")
+    table.add_column("Value")
+    table.add_row("Backend Available", str(desc.backend_available))
+    table.add_row("Accessible (libusb)", "[green]True[/green]" if desc.accessible else "[red]False[/red]")
+    table.add_row("Manufacturer", desc.manufacturer or "-")
+    table.add_row("Product", desc.product or "-")
+    table.add_row("Serial Number", desc.serial_number or "-")
+    table.add_row(
+        "Endpoints",
+        ", ".join(
+            f"0x{ep.address:02X} ({ep.direction} {ep.transfer_type} {ep.max_packet_size}B)"
+            for ep in desc.endpoints
+        )
+        or "-",
+    )
+    table.add_row("Diagnosis / Error", desc.error or "None")
+    console.print(table)
+
+
+@omron_app.command("probe")
+def omron_probe(
+    captures_dir: Path = typer.Option(Path("captures"), help="Directory to store JSON probe logs."),
+) -> None:
+    """Run read-only FINS 05 01 USB framing probes against a connected CP1E."""
+    try:
+        with OmronCP1EDriver() as plc:
+            attempts = plc.probe_framing(capture_dir=captures_dir)
+    except PlcDriverError as exc:
+        console.print(f"[red]Probe aborted:[/red] {exc}")
+        raise typer.Exit(code=1) from exc
+
+    table = Table(title="Omron CP1E Read-Only USB Framing Probe")
+    table.add_column("Profile", style="cyan")
+    table.add_column("Success")
+    table.add_column("Summary / Error")
+    for attempt in attempts:
+        status = "[green]YES[/green]" if attempt.success else "[red]NO[/red]"
+        detail = attempt.parsed_summary or attempt.error or "-"
+        table.add_row(attempt.profile_name, status, detail)
+    console.print(table)
+
+
+@omron_app.command("info")
+def omron_info() -> None:
+    """Read Omron CP1E controller identification (FINS 05 01)."""
+    try:
+        with OmronCP1EDriver() as plc:
+            info = plc.get_info()
+    except PlcDriverError as exc:
+        console.print(f"[red]Error:[/red] {exc}")
+        raise typer.Exit(code=1) from exc
+    typer.echo(json.dumps(info.model_dump(mode="json"), indent=2))
+
+
+@omron_app.command("status")
+def omron_status() -> None:
+    """Read Omron CP1E CPU mode and error flags (FINS 06 01)."""
+    try:
+        with OmronCP1EDriver() as plc:
+            status = plc.get_status()
+    except PlcDriverError as exc:
+        console.print(f"[red]Error:[/red] {exc}")
+        raise typer.Exit(code=1) from exc
+    typer.echo(json.dumps(status.model_dump(mode="json"), indent=2))
+
+
+@omron_app.command("read")
+def omron_read(
+    area: str = typer.Argument(..., help="Memory area (CIO, DM, WR, HR, AR, TIM, CNT)."),
+    address: int = typer.Argument(..., help="Starting word address."),
+    count: int = typer.Option(1, "--count", "-c", min=1, help="Number of words to read."),
+) -> None:
+    """Read word registers from the Omron CP1E."""
+    try:
+        with OmronCP1EDriver() as plc:
+            result = plc.read_memory(area=area, address=address, count=count)
+    except PlcDriverError as exc:
+        console.print(f"[red]Error:[/red] {exc}")
+        raise typer.Exit(code=1) from exc
+    typer.echo(json.dumps(result.model_dump(mode="json"), indent=2))
+
+
+@omron_app.command("write")
+def omron_write(
+    area: str = typer.Argument(..., help="Memory area (CIO, DM, WR, HR, AR)."),
+    address: int = typer.Argument(..., help="Starting word address."),
+    values: list[str] = typer.Argument(..., help="16-bit word values (decimal or 0x hex)."),
+    yes: bool = typer.Option(False, "--yes", help="Confirm live write to the PLC."),
+) -> None:
+    """Write word registers to the Omron CP1E (dry-run unless --yes is passed)."""
+    parsed_values = [_parse_int(v) for v in values]
+    try:
+        if not yes:
+            plc = OmronCP1EDriver()
+            result = plc.write_memory(area=area, address=address, values=parsed_values, dry_run=True)
+            console.print("[yellow]Dry-run only (pass --yes to write to the PLC):[/yellow]")
+            typer.echo(json.dumps(result.model_dump(mode="json"), indent=2))
+            return
+
+        with OmronCP1EDriver() as plc:
+            result = plc.write_memory(area=area, address=address, values=parsed_values, dry_run=False)
+    except PlcDriverError as exc:
+        console.print(f"[red]Error:[/red] {exc}")
+        raise typer.Exit(code=1) from exc
+    typer.echo(json.dumps(result.model_dump(mode="json"), indent=2))
+
+
+if __name__ == "__main__":
+    app()
