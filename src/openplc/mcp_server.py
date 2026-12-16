@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
+from pathlib import Path
 from typing import Any
 
 from mcp.server.mcpserver import MCPServer
 
 import openplc.drivers  # noqa: F401 - ensures built-in drivers register
 from openplc.core.driver import PlcDriverError
+from openplc.core.models import PlcMode
 from openplc.core.registry import registry
 from openplc.drivers.omron.cp1e import OmronCP1EDriver
 from openplc.drivers.omron.usb_transport import OMRON_CP1E_PID, OMRON_VID, inspect_usb_device
@@ -46,6 +48,25 @@ def omron_read_ladder() -> dict[str, Any]:
     """Read and inspect the current ladder program from Omron CP1E User Memory via FINS 03 06."""
     with OmronCP1EDriver() as plc:
         return plc.read_ladder().model_dump(mode="json")
+
+
+@mcp.tool()
+def omron_backup_um(path: str) -> dict[str, Any]:
+    """Back up Omron CP1E User Memory (.bin + .json sidecar) to the given file path."""
+    with OmronCP1EDriver() as plc:
+        return plc.backup_um(Path(path))
+
+
+@mcp.tool()
+def omron_restore_um(path: str, confirm: bool = False) -> dict[str, Any]:
+    """Restore a backed-up UM image (.bin) to the Omron CP1E. Refuses live writes unless confirm=True."""
+    if not confirm:
+        raise PlcDriverError(
+            "Refusing live PLC UM restore without confirm=True. "
+            "Set confirm=True explicitly after verifying the backup path."
+        )
+    with OmronCP1EDriver() as plc:
+        return plc.restore_um(Path(path), resume_mode=PlcMode.RUN).model_dump(mode="json")
 
 
 @mcp.tool()

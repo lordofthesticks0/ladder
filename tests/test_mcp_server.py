@@ -5,7 +5,12 @@ import asyncio
 import pytest
 
 from openplc.core.driver import PlcDriverError
-from openplc.mcp_server import mcp, omron_write_bit, omron_write_memory
+from openplc.mcp_server import (
+    mcp,
+    omron_restore_um,
+    omron_write_bit,
+    omron_write_memory,
+)
 
 
 def test_mcp_server_registers_expected_tools() -> None:
@@ -16,8 +21,10 @@ def test_mcp_server_registers_expected_tools() -> None:
         "omron_inspect_usb",
         "omron_get_info",
         "omron_get_status",
+        "omron_backup_um",
         "omron_read_ladder",
         "omron_read_memory",
+        "omron_restore_um",
         "omron_write_memory",
         "omron_read_bit",
         "omron_write_bit",
@@ -31,3 +38,6 @@ def test_mcp_write_tools_require_explicit_confirm() -> None:
 
     with pytest.raises(PlcDriverError, match="confirm=True"):
         omron_write_bit("CIO", 100, 0, True, confirm=False)
+
+    with pytest.raises(PlcDriverError, match="confirm=True"):
+        omron_restore_um("backups/cp1e_original.bin", confirm=False)

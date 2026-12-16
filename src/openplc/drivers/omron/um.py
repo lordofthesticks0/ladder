@@ -35,6 +35,38 @@ class UmProgramInfo(BaseModel):
     notes: list[str] = Field(default_factory=list)
 
 
+def compute_cp1e_um_checksums(words: list[int]) -> tuple[int, int]:
+    """Compute CP1E UM header checksum words (w00, w01) from words[3:]."""
+    if len(words) < 4:
+        raise PlcProtocolError("UM image requires at least 4 32-bit words.")
+    total32 = sum(w & 0xFFFFFFFF for w in words[3:]) & 0xFFFFFFFF
+    return total32 & 0xFFFF, (total32 >> 16) & 0xFFFF
+
+
+def verify_cp1e_um_checksums(raw: bytes) -> bool:
+    """Verify UM size, 0xA5A55A5A magic, and 32-bit word sum checksum (w01:w00)."""
+    if len(raw) < 304 or len(raw) % 4 != 0:
+        return False
+    words = [int.from_bytes(raw[i : i + 4], "big") for i in range(0, len(raw), 4)]
+    if words[2] != 0xA5A55A5A:
+        return False
+    expected_w00, expected_w01 = compute_cp1e_um_checksums(words)
+    return words[0] == expected_w00 and words[1] == expected_w01
+
+
+def update_cp1e_um_checksums(raw: bytes) -> bytes:
+    """Recompute and update w00/w01 checksum words in a CP1E UM binary image."""
+    if len(raw) < 304 or len(raw) % 4 != 0:
+        raise PlcProtocolError(
+            f"Unexpected CP1E UM image size ({len(raw)} bytes; expected >= 304 and multiple of 4)."
+        )
+    words = [int.from_bytes(raw[i : i + 4], "big") for i in range(0, len(raw), 4)]
+    w00, w01 = compute_cp1e_um_checksums(words)
+    words[0] = w00
+    words[1] = w01
+    return b"".join(w.to_bytes(4, "big") for w in words)
+
+
 def _extract_packed_program_name(words: list[int], start_index: int = 61, max_words: int = 12) -> str:
     """Extract packed 3-ASCII-bytes-per-word string (00 c1 c2 c3) from UM task header."""
     chars: list[str] = []
@@ -76,7 +108,7 @@ def render_ladder_text(instructions: list[UmInstruction]) -> str:
     def flush_rung() -> None:
         if not rung_contacts and not rung_coils:
             return
-        left = "--".join(f"[ {c} ]" for c in rung_contacts) if rung_contacts else "---"
+        left = "--".join(c for c in rung_contacts) if rung_contacts else "---"
         right = "--".join(f"( {o} )" for o in rung_coils) if rung_coils else ""
         if right:
             lines.append(f"|--{left}--{right}--|")
@@ -91,7 +123,11 @@ def render_ladder_text(instructions: list[UmInstruction]) -> str:
         if insn.mnemonic == "LD" and insn.operand:
             if rung_coils:
                 flush_rung()
-            rung_contacts.append(insn.operand)
+            rung_contacts.append(f"[ {insn.operand} ]")
+        elif insn.mnemonic == "LD NOT" and insn.operand:
+            if rung_coils:
+                flush_rung()
+            rung_contacts.append(f"[/ {insn.operand} ]")
         elif insn.mnemonic == "OUT" and insn.operand:
             rung_coils.append(insn.operand)
         elif insn.mnemonic.startswith("END"):
@@ -219,6 +255,22 @@ def decode_cp1e_um(raw: bytes) -> UmProgramInfo:
                 )
             )
             mnemonics.append(f"LD {operand}")
+            continue
+
+        if (op_hi & 0xF8FF) == 0x8085 and 0x1800 <= addr < 0x4800:
+            operand, detail = _decode_cio_byte_operand(w)
+            instructions.append(
+                UmInstruction(
+                    word_index=idx,
+                    byte_offset=byte_off,
+                    raw_hex=raw_hex,
+                    kind="INSTRUCTION",
+                    mnemonic="LD NOT",
+                    operand=operand,
+                    comment=detail,
+                )
+            )
+            mnemonics.append(f"LD NOT {operand}")
             continue
 
         if (op_hi & 0xF8FF) == 0xC0C1 and 0x1800 <= addr < 0x4800:

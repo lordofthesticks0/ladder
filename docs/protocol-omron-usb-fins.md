@@ -77,8 +77,11 @@ Live read-only probing (`openplc omron probe`) established that the CP1E-E20SDR-
 | `01` | `01` | Memory Area Read | `area_code(1B) + addr(2B BE) + bit(1B) + count(2B BE)`. Reads words or bits from `CIO`, `DM`, `WR`, `HR`, `AR`, `TIM`, `CNT`. |
 | `01` | `02` | Memory Area Write | `area_code(1B) + addr(2B BE) + bit(1B) + count(2B BE) + data`. Writes words (2B BE each) or bits (`0x01`/`0x00`). |
 | `03` | `06` | Program Area Read | `prog_no(2B BE, 0xFFFF) + offset(4B BE) + num_bytes(2B BE)`. Reads User Memory (UM) chunks; see [omron-cp1e-um-format.md](omron-cp1e-um-format.md). |
-| `04` | `01` | Run | `prog_no(2B BE, 0xFFFF) + mode(1B: 0x02=MONITOR, 0x04=RUN)`. Builder implemented in `fins.py`. |
-| `04` | `02` | Stop | No extra params. Switches PLC to `PROGRAM` mode. Builder implemented in `fins.py`. |
+| `03` | `07` | Program Area Write | `prog_no(2B BE, 0xFFFF) + offset(4B BE) + size_word(2B BE, bit 15 = last) + data`. Requires `PROGRAM` mode (`04 02`). |
+| `04` | `01` | Run | `prog_no(2B BE, 0xFFFF) + mode(1B: 0x02=MONITOR, 0x04=RUN)`. May return `0x2605`/`0x2685` ("Service already executing") briefly right after `03 07`; `OmronCP1EDriver.run()` retries automatically. |
+| `04` | `02` | Stop | No extra params. Switches PLC to `PROGRAM` mode. |
+| `23` | `01` | Forced Set/Reset | `count(2B BE = 1) + spec(2B BE: 0x0001=ON, 0x0000=OFF, 0x8000=Cancel) + area(1B) + word(2B BE) + bit(1B)`. |
+| `23` | `02` | Forced Set/Reset Cancel | Cancels all forced bits on the PLC. |
 
 ---
 

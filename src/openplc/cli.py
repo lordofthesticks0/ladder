@@ -11,6 +11,7 @@ from rich.table import Table
 
 import openplc.drivers  # noqa: F401 - ensures built-in drivers register
 from openplc.core.driver import PlcDriverError
+from openplc.core.models import PlcMode
 from openplc.core.registry import registry
 from openplc.drivers.omron.cp1e import OmronCP1EDriver
 from openplc.drivers.omron.usb_transport import OMRON_CP1E_PID, OMRON_VID, inspect_usb_device
@@ -198,7 +199,10 @@ def omron_ladder(
         f"[dim]({prog.total_bytes} bytes / {prog.total_words} words, magic={prog.magic_hex})[/dim]"
     )
     console.print("\n[bold]Ladder Diagram:[/bold]")
-    console.print(prog.ladder_diagram or "[dim](empty)[/dim]")
+    if prog.ladder_diagram:
+        console.print(prog.ladder_diagram, markup=False, highlight=False)
+    else:
+        console.print("[dim](empty)[/dim]")
 
     console.print("\n[bold]Mnemonics:[/bold]")
     for step_idx, mnem in enumerate(prog.mnemonics):
@@ -224,6 +228,76 @@ def omron_ladder(
 
     for note in prog.notes:
         console.print(f"\n[dim]Note: {note}[/dim]")
+
+
+@omron_app.command("backup")
+def omron_backup(
+    path: Path = typer.Argument(..., help="Output path for the UM binary backup (.bin)."),
+) -> None:
+    """Back up CP1E User Memory (.bin + .json sidecar) via FINS 03 06."""
+    try:
+        with OmronCP1EDriver() as plc:
+            meta = plc.backup_um(path)
+    except PlcDriverError as exc:
+        console.print(f"[red]Error:[/red] {exc}")
+        raise typer.Exit(code=1) from exc
+    typer.echo(json.dumps(meta, indent=2))
+
+
+@omron_app.command("restore")
+def omron_restore(
+    path: Path = typer.Argument(..., help="Path to UM binary backup (.bin)."),
+    monitor: bool = typer.Option(False, "--monitor", help="Resume in MONITOR mode instead of RUN."),
+    yes: bool = typer.Option(False, "--yes", help="Confirm live UM write to the PLC."),
+) -> None:
+    """Restore a backed-up UM image to the CP1E (requires --yes)."""
+    if not yes:
+        console.print("[yellow]Dry-run safety check: pass --yes to restore UM to the PLC.[/yellow]")
+        raise typer.Exit(code=1)
+    resume = PlcMode.MONITOR if monitor else PlcMode.RUN
+    try:
+        with OmronCP1EDriver() as plc:
+            status = plc.restore_um(path, resume_mode=resume)
+    except PlcDriverError as exc:
+        console.print(f"[red]Error:[/red] {exc}")
+        raise typer.Exit(code=1) from exc
+    typer.echo(json.dumps(status.model_dump(mode="json"), indent=2))
+
+
+@omron_app.command("stop")
+def omron_stop(
+    yes: bool = typer.Option(False, "--yes", help="Confirm switching PLC to PROGRAM mode."),
+) -> None:
+    """Switch the CP1E CPU to PROGRAM mode (FINS 04 02)."""
+    if not yes:
+        console.print("[yellow]Refusing CPU mode change without --yes.[/yellow]")
+        raise typer.Exit(code=1)
+    try:
+        with OmronCP1EDriver() as plc:
+            status = plc.stop()
+    except PlcDriverError as exc:
+        console.print(f"[red]Error:[/red] {exc}")
+        raise typer.Exit(code=1) from exc
+    typer.echo(json.dumps(status.model_dump(mode="json"), indent=2))
+
+
+@omron_app.command("run")
+def omron_run(
+    monitor: bool = typer.Option(False, "--monitor", help="Start in MONITOR mode instead of RUN."),
+    yes: bool = typer.Option(False, "--yes", help="Confirm switching PLC to RUN/MONITOR mode."),
+) -> None:
+    """Switch the CP1E CPU to RUN or MONITOR mode (FINS 04 01)."""
+    if not yes:
+        console.print("[yellow]Refusing CPU mode change without --yes.[/yellow]")
+        raise typer.Exit(code=1)
+    target = PlcMode.MONITOR if monitor else PlcMode.RUN
+    try:
+        with OmronCP1EDriver() as plc:
+            status = plc.run(mode=target)
+    except PlcDriverError as exc:
+        console.print(f"[red]Error:[/red] {exc}")
+        raise typer.Exit(code=1) from exc
+    typer.echo(json.dumps(status.model_dump(mode="json"), indent=2))
 
 
 @omron_app.command("read")

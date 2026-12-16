@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
+import time
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -11,6 +13,7 @@ from openplc.core.host_usb import query_host_usb_devices
 from openplc.core.models import (
     DiscoveredDevice,
     PlcInfo,
+    PlcMode,
     PlcStatus,
     ProbeAttempt,
     ReadResult,
@@ -22,9 +25,14 @@ from openplc.drivers.omron.fins import (
     FinsHeader,
     build_controller_data_read,
     build_controller_status_read,
+    build_forced_set_reset,
+    build_forced_set_reset_cancel,
     build_memory_area_read,
     build_memory_area_write,
     build_program_area_read,
+    build_program_area_write,
+    build_run,
+    build_stop,
     decode_word_values,
     parse_controller_data_read,
     parse_controller_status_read,
@@ -32,7 +40,11 @@ from openplc.drivers.omron.fins import (
     parse_program_area_read,
 )
 from openplc.drivers.omron.memory_map import validate_cp1e_address
-from openplc.drivers.omron.um import UmProgramInfo, decode_cp1e_um
+from openplc.drivers.omron.um import (
+    UmProgramInfo,
+    decode_cp1e_um,
+    verify_cp1e_um_checksums,
+)
 from openplc.drivers.omron.usb_framing import (
     DEFAULT_PROBE_PROFILES,
     OmronToolbusFraming,
@@ -314,6 +326,128 @@ class OmronCP1EDriver(PlcDriver):
         """Read and decode the current CP1E User Memory (UM) ladder program."""
         raw = self.read_program_raw()
         return decode_cp1e_um(raw)
+
+    def stop(self) -> PlcStatus:
+        """Switch the PLC CPU to PROGRAM mode (FINS 04 02)."""
+        hdr = self._next_header()
+        cmd = build_stop(header=hdr)
+        self._fins_exchange(cmd, 0x04, 0x02, hdr.sid)
+        return self.get_status()
+
+    def run(self, mode: PlcMode = PlcMode.RUN, retry_busy: int = 8) -> PlcStatus:
+        """Switch the PLC CPU to RUN or MONITOR mode (FINS 04 01), retrying on 0x2605 busy."""
+        for attempt in range(retry_busy + 1):
+            hdr = self._next_header()
+            cmd = build_run(mode=mode, header=hdr)
+            try:
+                self._fins_exchange(cmd, 0x04, 0x01, hdr.sid)
+                return self.get_status()
+            except PlcProtocolError as exc:
+                if "Service already executing" in str(exc) and attempt < retry_busy:
+                    time.sleep(0.25)
+                    continue
+                raise
+        return self.get_status()
+
+    def force_bit(self, area: str, word: int, bit: int, spec: int) -> None:
+        """Issue FINS 23 01 Forced Set/Reset (0x0001=ON, 0x0000=OFF, 0x8000=Cancel)."""
+        _, area_code = validate_cp1e_address(area, word, count=1, bit=bit, is_bit=True)
+        hdr = self._next_header()
+        cmd = build_forced_set_reset(area_code, word, bit, spec=spec, header=hdr)
+        self._fins_exchange(cmd, 0x23, 0x01, hdr.sid)
+
+    def cancel_forces(self) -> None:
+        """Cancel all forced bits on the PLC (FINS 23 02)."""
+        hdr = self._next_header()
+        cmd = build_forced_set_reset_cancel(header=hdr)
+        self._fins_exchange(cmd, 0x23, 0x02, hdr.sid)
+
+    def backup_um(self, out_path: Path) -> dict[str, object]:
+        """Back up CP1E User Memory (.bin) and verified metadata sidecar (.json)."""
+        raw = self.read_program_raw()
+        if not verify_cp1e_um_checksums(raw):
+            raise PlcProtocolError("UM backup failed checksum/magic validation.")
+        info = self.get_info()
+        prog = decode_cp1e_um(raw)
+
+        out_path.parent.mkdir(parents=True, exist_ok=True)
+        out_path.write_bytes(raw)
+
+        sha256 = hashlib.sha256(raw).hexdigest()
+        sidecar_path = out_path.with_suffix(".json")
+        metadata: dict[str, object] = {
+            "timestamp_utc": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+            "backup_file": str(out_path),
+            "sha256": sha256,
+            "size_bytes": len(raw),
+            "model": info.model,
+            "firmware_version": info.firmware_version,
+            "program": prog.model_dump(mode="json"),
+        }
+        sidecar_path.write_text(json.dumps(metadata, indent=2), encoding="utf-8")
+        return metadata
+
+    def write_program_raw(
+        self,
+        data: bytes,
+        chunk_size: int = 256,
+        verify: bool = True,
+        resume_mode: PlcMode | None = None,
+        program_number: int = 0xFFFF,
+    ) -> None:
+        """Write raw User Memory (UM) bytes to the CP1E via FINS 03 07."""
+        if len(data) < 304 or len(data) % 4 != 0:
+            raise PlcProtocolError(
+                f"Invalid UM image size ({len(data)} bytes; must be >= 304 and multiple of 4)."
+            )
+        if not verify_cp1e_um_checksums(data):
+            raise PlcProtocolError("Refusing to write UM image with invalid magic or checksum.")
+
+        status = self.stop()
+        if status.mode != PlcMode.PROGRAM:
+            raise PlcProtocolError(
+                f"Expected PROGRAM mode before 03 07 write, got {status.mode.value}."
+            )
+
+        for offset in range(0, len(data), chunk_size):
+            chunk = data[offset : offset + chunk_size]
+            is_last = offset + chunk_size >= len(data)
+            hdr = self._next_header()
+            cmd = build_program_area_write(
+                offset=offset,
+                data=chunk,
+                is_last=is_last,
+                program_number=program_number,
+                header=hdr,
+            )
+            self._fins_exchange(cmd, 0x03, 0x07, hdr.sid)
+
+        if verify:
+            readback = self.read_program_raw(chunk_size=chunk_size, program_number=program_number)
+            if readback != data:
+                raise PlcProtocolError(
+                    f"UM readback verification failed (wrote {len(data)} B, read {len(readback)} B)."
+                )
+
+        if resume_mode is not None:
+            self.run(mode=resume_mode)
+
+    def restore_um(self, backup_path: Path, resume_mode: PlcMode = PlcMode.RUN) -> PlcStatus:
+        """Restore a backed-up UM image (.bin), verifying sidecar SHA-256 if present."""
+        if not backup_path.exists():
+            raise PlcProtocolError(f"Backup file not found: {backup_path}")
+        data = backup_path.read_bytes()
+        sidecar = backup_path.with_suffix(".json")
+        if sidecar.exists():
+            meta = json.loads(sidecar.read_text(encoding="utf-8"))
+            expected_sha = meta.get("sha256")
+            actual_sha = hashlib.sha256(data).hexdigest()
+            if expected_sha and expected_sha != actual_sha:
+                raise PlcProtocolError(
+                    f"Backup SHA-256 mismatch: expected {expected_sha}, got {actual_sha}."
+                )
+        self.write_program_raw(data, verify=True, resume_mode=resume_mode)
+        return self.get_status()
 
     def probe_framing(
         self,

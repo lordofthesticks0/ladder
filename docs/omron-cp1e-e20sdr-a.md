@@ -34,9 +34,9 @@ Defined and bounds-checked in [memory_map.py](file:///c:/Users/fachr/Projects/op
 
 - `uv run openplc omron info`: `model="CP1E-E20SDR-A"`, `firmware_version="01.1E"`, `series="CP1E"`
 - `uv run openplc omron status`: `mode="run"`, `fatal_error=false`, `non_fatal_error=false`, `status_byte=0x01`
-- `uv run openplc omron read CIO 0 --count 1`: `0x0000` (`[0]`)
-- `uv run openplc omron read CIO 100 --count 1`: `0x0000` (`[0]`)
+- `uv run openplc omron read CIO 0 --count 1`: `0x0001` (`[1]`, input `CIO 0.00` active)
+- `uv run openplc omron read CIO 100 --count 1`: `0x0000` (`[0]`, output `CIO 100.00` OFF under inverted ladder)
 - `uv run openplc omron read DM 0 --count 4`: `[36799, 8515, 39340, 42502]` (`0x8FBF`, `0x2143`, `0x99AC`, `0xA606`)
 - `uv run openplc omron ladder`:
-  - Program: `NewProgram1` (`336` bytes / `84` words, magic `0xA5A55A5A`)
-  - Rung: `|--[ CIO 0.00 ]--( CIO 100.00 )--|` (`LD CIO 0.00` → `OUT CIO 100.00` → `END(001)`)
+  - Original backup (`backups/cp1e_original.bin`, SHA-256 `c22f88a048bfe9a1692759f5666e9eb939672ae4fcd06dfb9559d8966993b06b`): `LD CIO 0.00` (`0x80811801`) → `OUT CIO 100.00` (`0xC0C118C9`) → `END(001)` (`0xC09220E0`)
+  - Current live inverted ladder: `LD NOT CIO 0.00` (`0x80851801`) → `OUT CIO 100.00` (`0xC0C118C9`) → `END(001)` (`0xC09220E0`) (`|--[/ CIO 0.00 ]--( CIO 100.00 )--|`)

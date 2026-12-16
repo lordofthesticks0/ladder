@@ -470,3 +470,57 @@ def parse_program_area_read(raw: bytes, expected_sid: int | None = None) -> Prog
         is_last=is_last,
         end_code=end_code,
     )
+
+
+def build_program_area_write(
+    offset: int,
+    data: bytes,
+    is_last: bool = False,
+    program_number: int = 0xFFFF,
+    header: FinsHeader | None = None,
+) -> bytes:
+    """Build FINS 03 07 (Program Area Write) command frame."""
+    if offset < 0 or offset % 4 != 0:
+        raise PlcProtocolError(f"Program write offset must be >= 0 and a multiple of 4, got {offset}.")
+    if not data or len(data) % 4 != 0 or len(data) > 996:
+        raise PlcProtocolError(
+            f"Program write chunk size must be 4..996 and a multiple of 4, got {len(data)}."
+        )
+    size_word = len(data) | (0x8000 if is_last else 0)
+    hdr = (header or FinsHeader()).to_bytes()
+    return (
+        hdr
+        + bytes((0x03, 0x07))
+        + (program_number & 0xFFFF).to_bytes(2, "big")
+        + (offset & 0xFFFFFFFF).to_bytes(4, "big")
+        + size_word.to_bytes(2, "big")
+        + data
+    )
+
+
+def build_forced_set_reset(
+    area_code: int,
+    word: int,
+    bit: int,
+    spec: int,
+    header: FinsHeader | None = None,
+) -> bytes:
+    """Build FINS 23 01 (Forced Set/Reset) command for 1 bit."""
+    if bit < 0 or bit > 15:
+        raise PlcProtocolError(f"Bit offset must be in 0..15, got {bit}.")
+    hdr = (header or FinsHeader()).to_bytes()
+    return (
+        hdr
+        + bytes((0x23, 0x01))
+        + (1).to_bytes(2, "big")
+        + (spec & 0xFFFF).to_bytes(2, "big")
+        + bytes((area_code & 0xFF,))
+        + (word & 0xFFFF).to_bytes(2, "big")
+        + bytes((bit & 0xFF,))
+    )
+
+
+def build_forced_set_reset_cancel(header: FinsHeader | None = None) -> bytes:
+    """Build FINS 23 02 (Forced Set/Reset Cancel) command frame."""
+    hdr = (header or FinsHeader()).to_bytes()
+    return hdr + bytes((0x23, 0x02))

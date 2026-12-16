@@ -8,8 +8,11 @@ from openplc.drivers.omron.fins import (
     FinsHeader,
     build_controller_data_read,
     build_controller_status_read,
+    build_forced_set_reset,
+    build_forced_set_reset_cancel,
     build_memory_area_read,
     build_memory_area_write,
+    build_program_area_write,
     build_run,
     build_stop,
     decode_word_values,
@@ -90,3 +93,18 @@ def test_cp1e_memory_bounds_validation() -> None:
 
     with pytest.raises(PlcProtocolError, match="Bit offset"):
         validate_cp1e_address("CIO", 0, bit=16, is_bit=True)
+
+
+def test_build_program_area_write_and_force_commands() -> None:
+    hdr = FinsHeader(sid=0x09)
+    wr = build_program_area_write(offset=256, data=b"\x01\x02\x03\x04", is_last=True, header=hdr)
+    assert wr == hdr.to_bytes() + bytes.fromhex("03 07 ff ff 00 00 01 00 80 04 01 02 03 04")
+
+    with pytest.raises(PlcProtocolError, match="multiple of 4"):
+        build_program_area_write(offset=2, data=b"\x01\x02\x03\x04", header=hdr)
+
+    force_on = build_forced_set_reset(area_code=0x30, word=0, bit=0, spec=0x0001, header=hdr)
+    assert force_on == hdr.to_bytes() + bytes.fromhex("23 01 00 01 00 01 30 00 00 00")
+
+    cancel = build_forced_set_reset_cancel(header=hdr)
+    assert cancel == hdr.to_bytes() + bytes.fromhex("23 02")

@@ -23,6 +23,7 @@ captures/*.pcapng
 captures/*.bin
 captures/*.json
 *.log
+backups/
 
 # IDE / OS
 .vscode/

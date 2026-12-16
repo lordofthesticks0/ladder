@@ -10,7 +10,13 @@ from openplc.drivers.omron.fins import (
     build_program_area_read,
     parse_program_area_read,
 )
-from openplc.drivers.omron.um import decode_cp1e_um, render_ladder_text
+from openplc.drivers.omron.um import (
+    compute_cp1e_um_checksums,
+    decode_cp1e_um,
+    render_ladder_text,
+    update_cp1e_um_checksums,
+    verify_cp1e_um_checksums,
+)
 
 
 def test_build_and_parse_program_area_read() -> None:
@@ -41,12 +47,21 @@ def test_build_and_parse_program_area_read() -> None:
 
 
 def _build_cp1e_um_fixture() -> bytes:
-    """Construct a 336-byte (84-word) synthetic UM image matching CP1E structure."""
+    """Construct a 336-byte (84-word) UM image matching the live CP1E dump."""
     words = [0] * 84
     words[0] = 0x0000BBDB
     words[1] = 0x00006674
     words[2] = 0xA5A55A5A
+    words[6] = 0x10000000
+    for idx in range(9, 17):
+        words[idx] = 0x00202020
     words[17] = 84
+    words[18] = 0x0000001A
+    for idx in range(26, 42):
+        words[idx] = 0x00800000
+    words[42] = 0x03400021
+    words[59] = 0x00000100
+    words[60] = 0x00000019
     words[61] = 0x004E6577  # "New"
     words[62] = 0x0050726F  # "Pro"
     words[63] = 0x00677261  # "gra"
@@ -79,3 +94,28 @@ def test_decode_cp1e_um_ladder() -> None:
         ]
     )
     assert render_ladder_text(prog.instructions) == prog.ladder_diagram
+
+
+def test_um_checksums_and_ld_not_decoding() -> None:
+    orig = _build_cp1e_um_fixture()
+    assert verify_cp1e_um_checksums(orig) is True
+
+    words = [int.from_bytes(orig[i : i + 4], "big") for i in range(0, len(orig), 4)]
+    assert compute_cp1e_um_checksums(words) == (0xBBDB, 0x6674)
+
+    # Patch w77 from LD (0x80811801) to LD NOT (0x80851801) and update checksums
+    patched = bytearray(orig)
+    patched[77 * 4 : 78 * 4] = (0x80851801).to_bytes(4, "big")
+    assert verify_cp1e_um_checksums(bytes(patched)) is False
+
+    updated = update_cp1e_um_checksums(bytes(patched))
+    assert verify_cp1e_um_checksums(updated) is True
+
+    prog = decode_cp1e_um(updated)
+    assert prog.mnemonics == ["LD NOT CIO 0.00", "OUT CIO 100.00", "END(001)"]
+    assert prog.ladder_diagram == "\n".join(
+        [
+            "|--[/ CIO 0.00 ]--( CIO 100.00 )--|",
+            "|--[ END(001) ]--|",
+        ]
+    )
