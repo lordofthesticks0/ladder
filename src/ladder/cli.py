@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import webbrowser
 from pathlib import Path
 
 import typer
@@ -23,6 +24,7 @@ from ladder.drivers.openplc.driver import (
     OpenPlcDriver,
 )
 from ladder.drivers.openplc.ladder_codec import parse_st_or_json_to_ladder
+from ladder.web.server import run_server
 
 app = typer.Typer(
     name="ladder",
@@ -847,6 +849,24 @@ def openplc_export_st(
     except PlcDriverError as exc:
         console.print(f"[red]Error:[/red] {exc}")
         raise typer.Exit(code=1) from exc
+
+
+@app.command("ui")
+def launch_ui(
+    host: str = typer.Option("127.0.0.1", "--host", help="Local bind address for the Ladder IDE server."),
+    port: int = typer.Option(8765, "--port", help="HTTP port for the localhost Ladder IDE."),
+    no_browser: bool = typer.Option(False, "--no-browser", help="Do not automatically open the browser."),
+) -> None:
+    """Launch the localhost visual Ladder IDE and register workbench."""
+    url = f"http://{host}:{port}"
+    console.print(f"[bold cyan]Ladder Localhost IDE[/bold cyan] starting at [link={url}]{url}[/link]")
+    console.print(
+        "[yellow]Educational & Research Use Only:[/yellow] using third-party/reverse-engineered "
+        "tools on commercial PLCs may void warranties. Always back up first."
+    )
+    if not no_browser:
+        webbrowser.open(url)
+    run_server(host=host, port=port)
 
 
 if __name__ == "__main__":
