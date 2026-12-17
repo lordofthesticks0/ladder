@@ -8,6 +8,17 @@ from ladder.core.driver import (
     PlcTransport,
     PlcTransportError,
 )
+from ladder.core.ladder_ir import (
+    ConnectionFieldSpec,
+    DriverCapabilities,
+    InstructionSpec,
+    LadderCompileResult,
+    LadderNode,
+    LadderProgram,
+    LadderRung,
+    MemoryAreaSpec,
+    OperandSpec,
+)
 from ladder.core.models import (
     DiscoveredDevice,
     MemoryAddress,
@@ -25,10 +36,19 @@ from ladder.core.models import (
 from ladder.core.registry import DriverRegistry, registry
 
 __all__ = [
+    "ConnectionFieldSpec",
     "DiscoveredDevice",
+    "DriverCapabilities",
     "DriverRegistry",
+    "InstructionSpec",
+    "LadderCompileResult",
+    "LadderNode",
+    "LadderProgram",
+    "LadderRung",
     "MemoryAddress",
+    "MemoryAreaSpec",
     "MemoryDataType",
+    "OperandSpec",
     "PlcAccessDeniedError",
     "PlcDriver",
     "PlcDriverError",

@@ -13,6 +13,15 @@ from pathlib import Path
 from typing import Any
 
 from ladder.core.driver import PlcDriver, PlcProtocolError, PlcTransport
+from ladder.core.ladder_ir import (
+    ConnectionFieldSpec,
+    DriverCapabilities,
+    InstructionSpec,
+    LadderCompileResult,
+    LadderProgram,
+    MemoryAreaSpec,
+    OperandSpec,
+)
 from ladder.core.models import (
     DiscoveredDevice,
     MemoryDataType,
@@ -25,6 +34,7 @@ from ladder.core.models import (
 )
 from ladder.core.registry import registry
 from ladder.drivers.easycon.memory_map import (
+    FX3U_AREAS,
     compute_e00_bit_address,
     compute_e00_word_address,
     parse_device_address,
@@ -37,6 +47,8 @@ from ladder.drivers.easycon.program import (
     Fx3uProgramInfo,
     decode_fx3u_program,
     encode_fx3u_program,
+    fx3u_to_ladder_program,
+    ladder_program_to_fx3u_mnemonics,
     trim_fx3u_ladder_bytes,
 )
 from ladder.drivers.easycon.protocol import (
@@ -405,6 +417,267 @@ class EasyconFX3UEDriver(PlcDriver):
         param_bytes = self.read_parameters_raw()
         ladder_bytes = self.read_program_raw()
         return decode_fx3u_program(ladder_bytes, param_bytes=param_bytes)
+
+    @classmethod
+    def capabilities(cls) -> DriverCapabilities:
+        areas = [
+            MemoryAreaSpec(
+                name=spec.canonical_name,
+                data_type=spec.data_type.value,  # type: ignore[arg-type]
+                writable=not spec.read_only,
+                bit_addressable=(spec.data_type == MemoryDataType.BIT),
+                min_address=spec.min_address,
+                max_address=spec.max_address,
+                description=spec.description,
+            )
+            for spec in FX3U_AREAS.values()
+        ]
+        instructions = [
+            InstructionSpec(
+                mnemonic="LD",
+                kind="contact",
+                variant="default",
+                label="NO Contact (LD/AND/OR)",
+                description="Normally open bit contact (X, Y, M, S, T, C).",
+                operands=[OperandSpec(name="device", kind="bit", example="X000")],
+            ),
+            InstructionSpec(
+                mnemonic="LDI",
+                kind="contact",
+                variant="negated",
+                label="NC Contact (LDI/ANI/ORI)",
+                description="Normally closed bit contact.",
+                operands=[OperandSpec(name="device", kind="bit", example="X001")],
+            ),
+            InstructionSpec(
+                mnemonic="LDP",
+                kind="contact",
+                variant="risingEdge",
+                label="Rising Edge (LDP/ANDP/ORP)",
+                description="Positive-edge pulse contact.",
+                operands=[OperandSpec(name="device", kind="bit", example="M10")],
+            ),
+            InstructionSpec(
+                mnemonic="LDF",
+                kind="contact",
+                variant="fallingEdge",
+                label="Falling Edge (LDF/ANDF/ORF)",
+                description="Negative-edge pulse contact.",
+                operands=[OperandSpec(name="device", kind="bit", example="M10")],
+            ),
+            InstructionSpec(
+                mnemonic="OUT",
+                kind="coil",
+                variant="default",
+                label="Output Coil (OUT)",
+                description="Standard output coil (Y, M, S).",
+                operands=[OperandSpec(name="device", kind="bit", example="Y000")],
+            ),
+            InstructionSpec(
+                mnemonic="SET",
+                kind="coil",
+                variant="set",
+                label="Latch Coil (SET)",
+                description="Latch bit ON.",
+                operands=[OperandSpec(name="device", kind="bit", example="M100")],
+            ),
+            InstructionSpec(
+                mnemonic="RST",
+                kind="coil",
+                variant="reset",
+                label="Reset Coil (RST)",
+                description="Reset bit/timer/counter OFF.",
+                operands=[OperandSpec(name="device", kind="bit", example="M100")],
+            ),
+            InstructionSpec(
+                mnemonic="OUT",
+                kind="block",
+                label="Timer (OUT T)",
+                description="100ms/10ms timer coil (e.g. T20 K100).",
+                operands=[
+                    OperandSpec(name="timer", kind="timer", example="T20"),
+                    OperandSpec(name="preset", kind="const", example="K100"),
+                ],
+            ),
+            InstructionSpec(
+                mnemonic="OUT",
+                kind="block",
+                label="Counter (OUT C)",
+                description="16/32-bit counter coil (e.g. C0 K10).",
+                operands=[
+                    OperandSpec(name="counter", kind="counter", example="C0"),
+                    OperandSpec(name="preset", kind="const", example="K10"),
+                ],
+            ),
+            InstructionSpec(
+                mnemonic="MOV",
+                kind="block",
+                label="Move Word (MOV)",
+                description="Copy 16-bit source to destination register.",
+                operands=[
+                    OperandSpec(name="src", kind="any", example="K10"),
+                    OperandSpec(name="dst", kind="word", example="D100"),
+                ],
+            ),
+            InstructionSpec(
+                mnemonic="ADD",
+                kind="block",
+                label="Add 16-bit (ADD)",
+                description="dst = s1 + s2",
+                operands=[
+                    OperandSpec(name="s1", kind="any", example="D100"),
+                    OperandSpec(name="s2", kind="any", example="K1"),
+                    OperandSpec(name="dst", kind="word", example="D102"),
+                ],
+            ),
+            InstructionSpec(
+                mnemonic="SUB",
+                kind="block",
+                label="Sub 16-bit (SUB)",
+                description="dst = s1 - s2",
+                operands=[
+                    OperandSpec(name="s1", kind="any", example="D100"),
+                    OperandSpec(name="s2", kind="any", example="K1"),
+                    OperandSpec(name="dst", kind="word", example="D102"),
+                ],
+            ),
+            InstructionSpec(
+                mnemonic="MUL",
+                kind="block",
+                label="Multiply 16-bit (MUL)",
+                description="dst[32-bit] = s1 * s2",
+                operands=[
+                    OperandSpec(name="s1", kind="any", example="D100"),
+                    OperandSpec(name="s2", kind="any", example="K2"),
+                    OperandSpec(name="dst", kind="word", example="D102"),
+                ],
+            ),
+            InstructionSpec(
+                mnemonic="DIV",
+                kind="block",
+                label="Divide 16-bit (DIV)",
+                description="dst = s1 / s2, dst+1 = remainder",
+                operands=[
+                    OperandSpec(name="s1", kind="any", example="D100"),
+                    OperandSpec(name="s2", kind="any", example="K2"),
+                    OperandSpec(name="dst", kind="word", example="D102"),
+                ],
+            ),
+            InstructionSpec(
+                mnemonic="CMP",
+                kind="block",
+                label="Compare (CMP)",
+                description="Compare s1 vs s2 and set bit flags dst..dst+2.",
+                operands=[
+                    OperandSpec(name="s1", kind="any", example="D100"),
+                    OperandSpec(name="s2", kind="any", example="K50"),
+                    OperandSpec(name="dst", kind="bit", example="M10"),
+                ],
+            ),
+            InstructionSpec(
+                mnemonic="LD=",
+                kind="block",
+                label="Inline Compare (=)",
+                description="Active when s1 == s2.",
+                operands=[
+                    OperandSpec(name="s1", kind="any", example="D100"),
+                    OperandSpec(name="s2", kind="any", example="K1"),
+                ],
+            ),
+            InstructionSpec(
+                mnemonic="LD>",
+                kind="block",
+                label="Inline Compare (>)",
+                description="Active when s1 > s2.",
+                operands=[
+                    OperandSpec(name="s1", kind="any", example="D100"),
+                    OperandSpec(name="s2", kind="any", example="K1"),
+                ],
+            ),
+            InstructionSpec(
+                mnemonic="LD<",
+                kind="block",
+                label="Inline Compare (<)",
+                description="Active when s1 < s2.",
+                operands=[
+                    OperandSpec(name="s1", kind="any", example="D100"),
+                    OperandSpec(name="s2", kind="any", example="K10"),
+                ],
+            ),
+        ]
+        connection_fields = [
+            ConnectionFieldSpec(
+                name="host",
+                label="PLC IP / Host",
+                field_type="text",
+                default=DEFAULT_EASYCON_HOST,
+                description="Easycon FX3UE IPv4 address",
+            ),
+            ConnectionFieldSpec(
+                name="port",
+                label="TCP Port",
+                field_type="number",
+                default=DEFAULT_EASYCON_PORT,
+                description="MELSOFT Ethernet TCP port (default 5556)",
+            ),
+        ]
+        return DriverCapabilities(
+            driver_name=cls.name,
+            vendor=cls.vendor,
+            display_name="Easycon FX3UE (TCP 5556)",
+            supported_models=list(cls.supported_models),
+            transports=["ethernet_tcp"],
+            supports_ladder_read=True,
+            supports_ladder_write=True,
+            supports_memory_read=True,
+            supports_memory_write=True,
+            supports_bit_read=True,
+            supports_bit_write=True,
+            memory_areas=areas,
+            instructions=instructions,
+            connection_fields=connection_fields,
+        )
+
+    def read_ladder_ir(self) -> LadderProgram:
+        """Read FX3UE ladder bytecode and return LadderProgram IR."""
+        return fx3u_to_ladder_program(self.read_ladder())
+
+    def compile_ladder_ir(self, program: LadderProgram) -> LadderCompileResult:
+        """Compile a LadderProgram IR into FX3U mnemonics and LE bytecode."""
+        try:
+            mnemonics = ladder_program_to_fx3u_mnemonics(program)
+            bytecode = encode_fx3u_program(mnemonics, append_end=True)
+            decoded = decode_fx3u_program(bytecode)
+            if decoded.unknown_count > 0:
+                raise PlcProtocolError(
+                    f"Compiled FX3U bytecode contains {decoded.unknown_count} unknown tokens."
+                )
+        except PlcProtocolError as exc:
+            return LadderCompileResult(
+                driver=self.name,
+                valid=False,
+                errors=[str(exc)],
+            )
+        return LadderCompileResult(
+            driver=self.name,
+            valid=True,
+            mnemonics=mnemonics,
+            code="\n".join(mnemonics),
+            code_language="fx3u-mnemonics",
+            bytecode_hex=bytecode.hex(" "),
+            size_bytes=len(bytecode),
+        )
+
+    def write_ladder_ir(
+        self,
+        program: LadderProgram,
+        *,
+        dry_run: bool = False,
+        resume_run: bool = True,
+    ) -> dict[str, Any]:
+        """Compile LadderProgram IR and upload it to the Easycon FX3UE PLC."""
+        mnemonics = ladder_program_to_fx3u_mnemonics(program)
+        return self.upload_ladder(mnemonics, resume_run=resume_run, dry_run=dry_run)
 
     def backup_program(self, out_path: Path) -> dict[str, object]:
         """Back up raw FX3UE ladder bytecode (`.bin`) and full decoded metadata sidecar (`.json`)."""

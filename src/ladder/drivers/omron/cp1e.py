@@ -7,8 +7,18 @@ import json
 import time
 from datetime import datetime, timezone
 from pathlib import Path
+from typing import Any
 
 from ladder.core.driver import PlcDriver, PlcProtocolError, PlcTransport
+from ladder.core.ladder_ir import (
+    ConnectionFieldSpec,
+    DriverCapabilities,
+    InstructionSpec,
+    LadderCompileResult,
+    LadderProgram,
+    MemoryAreaSpec,
+    OperandSpec,
+)
 from ladder.core.host_usb import query_host_usb_devices
 from ladder.core.models import (
     DiscoveredDevice,
@@ -39,10 +49,13 @@ from ladder.drivers.omron.fins import (
     parse_fins_response,
     parse_program_area_read,
 )
-from ladder.drivers.omron.memory_map import validate_cp1e_address
+from ladder.drivers.omron.memory_map import CP1E_E20_AREAS, validate_cp1e_address
 from ladder.drivers.omron.um import (
     UmProgramInfo,
     decode_cp1e_um,
+    ladder_program_to_cp1e_words,
+    patch_cp1e_um_program,
+    um_to_ladder_program,
     verify_cp1e_um_checksums,
 )
 from ladder.drivers.omron.usb_framing import (
@@ -326,6 +339,141 @@ class OmronCP1EDriver(PlcDriver):
         """Read and decode the current CP1E User Memory (UM) ladder program."""
         raw = self.read_program_raw()
         return decode_cp1e_um(raw)
+
+    @classmethod
+    def capabilities(cls) -> DriverCapabilities:
+        areas = [
+            MemoryAreaSpec(
+                name=spec.canonical_name,
+                data_type="word",
+                writable=not spec.read_only,
+                bit_addressable=spec.bit_addressable,
+                min_address=spec.min_address,
+                max_address=spec.max_address,
+                description=spec.description,
+            )
+            for spec in CP1E_E20_AREAS.values()
+        ]
+        instructions = [
+            InstructionSpec(
+                mnemonic="LD",
+                kind="contact",
+                variant="default",
+                label="NO Contact (LD)",
+                description="Normally open CIO bit contact (0x8081).",
+                operands=[OperandSpec(name="bit", kind="bit", example="CIO 0.00")],
+            ),
+            InstructionSpec(
+                mnemonic="LD NOT",
+                kind="contact",
+                variant="negated",
+                label="NC Contact (LD NOT)",
+                description="Normally closed CIO bit contact (0x8085).",
+                operands=[OperandSpec(name="bit", kind="bit", example="CIO 0.00")],
+            ),
+            InstructionSpec(
+                mnemonic="OUT",
+                kind="coil",
+                variant="default",
+                label="Output Coil (OUT)",
+                description="Output CIO bit coil (0xC0C1).",
+                operands=[OperandSpec(name="bit", kind="bit", example="CIO 100.00")],
+            ),
+        ]
+        connection_fields = [
+            ConnectionFieldSpec(
+                name="vid",
+                label="USB VID",
+                field_type="text",
+                default=f"0x{OMRON_VID:04X}",
+                description="Omron USB Vendor ID",
+            ),
+            ConnectionFieldSpec(
+                name="pid",
+                label="USB PID",
+                field_type="text",
+                default=f"0x{OMRON_CP1E_PID:04X}",
+                description="Omron CP1E USB Product ID",
+            ),
+        ]
+        return DriverCapabilities(
+            driver_name=cls.name,
+            vendor=cls.vendor,
+            display_name="Omron CP1E (USB / FINS)",
+            supported_models=list(cls.supported_models),
+            transports=["usb"],
+            supports_ladder_read=True,
+            supports_ladder_write=True,
+            supports_memory_read=True,
+            supports_memory_write=True,
+            supports_bit_read=True,
+            supports_bit_write=True,
+            memory_areas=areas,
+            instructions=instructions,
+            connection_fields=connection_fields,
+        )
+
+    def read_ladder_ir(self) -> LadderProgram:
+        """Read CP1E User Memory and return LadderProgram IR."""
+        return um_to_ladder_program(self.read_ladder())
+
+    def compile_ladder_ir(self, program: LadderProgram) -> LadderCompileResult:
+        """Compile a LadderProgram IR into CP1E mnemonics and 32-bit UM instruction words."""
+        try:
+            mnemonics, words = ladder_program_to_cp1e_words(program)
+        except PlcProtocolError as exc:
+            return LadderCompileResult(
+                driver=self.name,
+                valid=False,
+                errors=[str(exc)],
+            )
+        raw_insns = b"".join(w.to_bytes(4, "big") for w in words)
+        return LadderCompileResult(
+            driver=self.name,
+            valid=True,
+            mnemonics=mnemonics,
+            code="\n".join(mnemonics),
+            code_language="omron-cp1e-mnemonics",
+            bytecode_hex=raw_insns.hex(" "),
+            size_bytes=len(raw_insns),
+            warnings=[
+                "Live CP1E UM upload patches an existing UM container slot in-place and verifies checksums."
+            ],
+        )
+
+    def write_ladder_ir(
+        self,
+        program: LadderProgram,
+        *,
+        dry_run: bool = False,
+        resume_mode: PlcMode = PlcMode.RUN,
+    ) -> dict[str, Any]:
+        """Compile and patch CP1E User Memory with the given LadderProgram IR."""
+        compiled = self.compile_ladder_ir(program)
+        if not compiled.valid:
+            raise PlcProtocolError("; ".join(compiled.errors))
+
+        _, words = ladder_program_to_cp1e_words(program)
+        if dry_run:
+            return {
+                "dry_run": True,
+                "driver": self.name,
+                "mnemonics": compiled.mnemonics,
+                "size_bytes": compiled.size_bytes,
+                "bytecode_hex": compiled.bytecode_hex,
+            }
+
+        base_um = self.read_program_raw()
+        patched = patch_cp1e_um_program(base_um, words)
+        self.write_program_raw(patched, verify=True, resume_mode=resume_mode)
+        status = self.get_status()
+        return {
+            "dry_run": False,
+            "driver": self.name,
+            "mnemonics": compiled.mnemonics,
+            "size_bytes": len(patched),
+            "status": status.model_dump(mode="json"),
+        }
 
     def stop(self) -> PlcStatus:
         """Switch the PLC CPU to PROGRAM mode (FINS 04 02)."""

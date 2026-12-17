@@ -8,6 +8,7 @@ from typing import Any
 from pydantic import BaseModel, Field
 
 from ladder.core.driver import PlcProtocolError
+from ladder.core.ladder_ir import LadderNode, LadderProgram, LadderRung
 
 PARAM_BASE_ADDR = 0x8000
 PARAM_SIZE_BYTES = 0x5C
@@ -763,3 +764,220 @@ def encode_fx3u_program(instructions: list[str], *, append_end: bool = True) -> 
     if not buf:
         raise PlcProtocolError("Cannot encode empty FX3U program.")
     return bytes(buf)
+
+
+_FX3U_CONTACT_VARIANTS: dict[str, str] = {
+    "LD": "default",
+    "AND": "default",
+    "OR": "default",
+    "LDI": "negated",
+    "ANI": "negated",
+    "ORI": "negated",
+    "LDP": "risingEdge",
+    "ANDP": "risingEdge",
+    "ORP": "risingEdge",
+    "LDF": "fallingEdge",
+    "ANDF": "fallingEdge",
+    "ORF": "fallingEdge",
+}
+
+_FX3U_COIL_VARIANTS: dict[str, str] = {
+    "OUT": "default",
+    "SET": "set",
+    "RST": "reset",
+}
+
+_FX3U_VARIANT_TO_LD = {
+    "default": "LD",
+    "negated": "LDI",
+    "risingEdge": "LDP",
+    "fallingEdge": "LDF",
+}
+_FX3U_VARIANT_TO_AND = {
+    "default": "AND",
+    "negated": "ANI",
+    "risingEdge": "ANDP",
+    "fallingEdge": "ANDF",
+}
+_FX3U_VARIANT_TO_OR = {
+    "default": "OR",
+    "negated": "ORI",
+    "risingEdge": "ORP",
+    "fallingEdge": "ORF",
+}
+_FX3U_VARIANT_TO_COIL = {
+    "default": "OUT",
+    "set": "SET",
+    "reset": "RST",
+}
+
+
+def fx3u_to_ladder_program(info: Fx3uProgramInfo) -> LadderProgram:
+    """Convert decoded Fx3uProgramInfo into driver-agnostic LadderProgram IR."""
+    rungs: list[LadderRung] = []
+    cur_nodes: list[LadderNode] = []
+    cur_mnems: list[str] = []
+    has_output = False
+    or_branch = 0
+
+    def flush_rung() -> None:
+        nonlocal cur_nodes, cur_mnems, has_output, or_branch
+        if not cur_nodes:
+            return
+        idx = len(rungs)
+        rungs.append(
+            LadderRung(
+                id=f"rung-{idx}",
+                index=idx,
+                nodes=cur_nodes,
+                raw_mnemonics=cur_mnems,
+            )
+        )
+        cur_nodes = []
+        cur_mnems = []
+        has_output = False
+        or_branch = 0
+
+    for insn in info.instructions:
+        mnem = insn.mnemonic.upper()
+        if insn.kind == "END":
+            flush_rung()
+            break
+        if insn.kind == "NOP":
+            continue
+
+        node_id = f"fx3u-{insn.step}"
+        text = f"{insn.mnemonic} {' '.join(insn.operands)}".strip()
+
+        if mnem in ("LD", "LDI", "LDP", "LDF"):
+            if has_output or cur_nodes:
+                flush_rung()
+            cur_nodes.append(
+                LadderNode(
+                    id=node_id,
+                    kind="contact",
+                    variant=_FX3U_CONTACT_VARIANTS[mnem],  # type: ignore[arg-type]
+                    mnemonic=mnem,
+                    operand=insn.operands[0] if insn.operands else "",
+                    operands=list(insn.operands),
+                    branch=0,
+                )
+            )
+            cur_mnems.append(text)
+        elif mnem in ("AND", "ANI", "ANDP", "ANDF"):
+            cur_nodes.append(
+                LadderNode(
+                    id=node_id,
+                    kind="contact",
+                    variant=_FX3U_CONTACT_VARIANTS[mnem],  # type: ignore[arg-type]
+                    mnemonic=mnem,
+                    operand=insn.operands[0] if insn.operands else "",
+                    operands=list(insn.operands),
+                    branch=0,
+                )
+            )
+            cur_mnems.append(text)
+        elif mnem in ("OR", "ORI", "ORP", "ORF"):
+            or_branch += 1
+            cur_nodes.append(
+                LadderNode(
+                    id=node_id,
+                    kind="contact",
+                    variant=_FX3U_CONTACT_VARIANTS[mnem],  # type: ignore[arg-type]
+                    mnemonic=mnem,
+                    operand=insn.operands[0] if insn.operands else "",
+                    operands=list(insn.operands),
+                    branch=or_branch,
+                )
+            )
+            cur_mnems.append(text)
+        elif insn.kind in ("BASIC", "EXT_BIT") and mnem in _FX3U_COIL_VARIANTS and len(insn.operands) == 1:
+            has_output = True
+            cur_nodes.append(
+                LadderNode(
+                    id=node_id,
+                    kind="coil",
+                    variant=_FX3U_COIL_VARIANTS[mnem],  # type: ignore[arg-type]
+                    mnemonic=mnem,
+                    operand=insn.operands[0],
+                    operands=list(insn.operands),
+                    branch=0,
+                )
+            )
+            cur_mnems.append(text)
+        else:
+            if mnem.startswith("LD") and (has_output or cur_nodes):
+                flush_rung()
+            if insn.kind in ("TIMER", "COUNTER") or not mnem.startswith(("LD", "AND", "OR")):
+                has_output = True
+            cur_nodes.append(
+                LadderNode(
+                    id=node_id,
+                    kind="block",
+                    variant="default",
+                    mnemonic=insn.mnemonic,
+                    operand=" ".join(insn.operands),
+                    operands=list(insn.operands),
+                    branch=0,
+                )
+            )
+            cur_mnems.append(text)
+
+    flush_rung()
+    title = info.parameters.title if info.parameters and info.parameters.title else "main"
+    return LadderProgram(
+        driver="easycon_fx3ue",
+        program_name=title,
+        rungs=rungs,
+        mnemonics=list(info.mnemonics),
+        editable=True,
+        notes=list(info.notes),
+    )
+
+
+def ladder_program_to_fx3u_mnemonics(program: LadderProgram) -> list[str]:
+    """Compile a LadderProgram IR into FX3U mnemonic lines ending with `END`."""
+    lines: list[str] = []
+    for rung in program.rungs:
+        if not rung.nodes:
+            continue
+        contacts = [n for n in rung.nodes if n.kind == "contact"]
+        blocks = [n for n in rung.nodes if n.kind == "block"]
+        coils = [n for n in rung.nodes if n.kind == "coil"]
+
+        series_contacts = [c for c in contacts if c.branch == 0]
+        parallel_contacts = [c for c in contacts if c.branch > 0]
+
+        started_with_ld_block = bool(
+            not series_contacts and blocks and blocks[0].mnemonic.upper().startswith("LD")
+        )
+
+        for idx, contact in enumerate(series_contacts):
+            if not contact.operand.strip():
+                raise PlcProtocolError(f"Rung {rung.index + 1}: contact is missing an operand.")
+            if idx == 0 and not started_with_ld_block:
+                op = _FX3U_VARIANT_TO_LD.get(contact.variant, "LD")
+            else:
+                op = _FX3U_VARIANT_TO_AND.get(contact.variant, "AND")
+            lines.append(f"{op} {contact.operand.strip().upper()}")
+
+        for p_contact in parallel_contacts:
+            if not p_contact.operand.strip():
+                raise PlcProtocolError(f"Rung {rung.index + 1}: parallel contact is missing an operand.")
+            op = _FX3U_VARIANT_TO_OR.get(p_contact.variant, "OR")
+            lines.append(f"{op} {p_contact.operand.strip().upper()}")
+
+        for block in blocks:
+            ops = block.operands if block.operands else ([block.operand] if block.operand else [])
+            clean_ops = " ".join(o.strip().upper() for o in ops if o.strip())
+            lines.append(f"{block.mnemonic.strip().upper()} {clean_ops}".strip())
+
+        for coil in coils:
+            if not coil.operand.strip():
+                raise PlcProtocolError(f"Rung {rung.index + 1}: coil is missing an operand.")
+            op = _FX3U_VARIANT_TO_COIL.get(coil.variant, "OUT")
+            lines.append(f"{op} {coil.operand.strip().upper()}")
+
+    if not lines or lines[-1] != "END":
+        lines.append("END")
+    return lines

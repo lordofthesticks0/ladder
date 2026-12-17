@@ -1,29 +1,26 @@
 # System Architecture
 
-`ladder` separates **transport**, **vendor protocol/driver**, **unified PLC abstractions**, and **human/agent frontends** so new PLC families can be added cleanly without changing the CLI or MCP surface.
+`ladder` separates **transport**, **vendor protocol/driver**, **self-contained Ladder IR**, and **human/agent frontends** (localhost visual IDE, CLI, and MCP server) so new PLC families can be added cleanly without changing the UI, CLI, or MCP layer.
 
 ## High-Level Flow
 
 ```mermaid
 flowchart LR
-    Human["Human / Shell"] --> CLI["cli.py (Typer CLI)"]
+    Human["Human / Browser"] --> WebUI["web/server.py + ui/ (Localhost IDE)"]
+    HumanTerm["Human / Shell"] --> CLI["cli.py (Typer CLI)"]
     Agent["AI Agent"] --> MCP["mcp_server.py (MCPServer)"]
 
-    CLI --> Registry["core/registry.py (DriverRegistry)"]
+    WebUI --> Registry["core/registry.py (DriverRegistry)"]
+    CLI --> Registry
     MCP --> Registry
-    CLI --> OmronDrv["drivers/omron/cp1e.py (OmronCP1EDriver)"]
-    MCP --> OmronDrv
 
-    Registry --> OmronDrv
-    OmronDrv --> CoreABC["core/driver.py (PlcDriver & PlcTransport)"]
-    OmronDrv --> FINS["drivers/omron/fins.py (FINS Codec)"]
-    OmronDrv --> UM["drivers/omron/um.py (UM Ladder Decoder)"]
-    OmronDrv --> Framing["drivers/omron/usb_framing.py (Toolbus 0xAB)"]
-    OmronDrv --> UsbTx["drivers/omron/usb_transport.py (pyusb / libusb)"]
+    Registry --> OmronDrv["drivers/omron/ (OmronCP1EDriver)"]
+    Registry --> EasyconDrv["drivers/easycon/ (EasyconFX3UEDriver)"]
+    Registry --> OpenPlcDrv["drivers/openplc/ (OpenPlcDriver Modbus TCP/RTU)"]
 
-    UsbTx --> HostUSB["core/host_usb.py (Win32 / Linux / macOS Diagnostics)"]
-    HostUSB --> WinPnP["core/pnp_windows.py (Windows PnP + HVCI)"]
-    UsbTx --> PLC["Physical PLC (Omron CP1E-E20SDR-A)"]
+    OmronDrv --> CoreABC["core/driver.py + core/ladder_ir.py"]
+    EasyconDrv --> CoreABC
+    OpenPlcDrv --> CoreABC
 ```
 
 ## Package Breakdown
@@ -36,25 +33,21 @@ flowchart LR
   - `MemoryDataType` (`word`, `bit`, `dword`)
   - `DiscoveredDevice`, `UsbDeviceDescriptor`, `UsbEndpointInfo`
   - `PlcInfo`, `PlcStatus`, `MemoryAddress`, `ReadResult`, `WriteResult`, `ProbeAttempt`
-- [driver.py](../src/ladder/core/driver.py) — Abstract contracts and exception hierarchy:
-  - Exceptions: `PlcDriverError`, `PlcTransportError`, `PlcAccessDeniedError`, `PlcProtocolError`
-  - `PlcTransport`: `is_open`, `open()`, `close()`, `exchange()`, context manager
-  - `PlcDriver`: `discover()`, `connect()`, `disconnect()`, `get_info()`, `get_status()`, `read_memory()`, `write_memory()`, `read_bit()`, `write_bit()`, `raw_exchange()`, context manager
+- [driver.py](../src/ladder/core/driver.py) — Abstract contracts (`PlcTransport`, `PlcDriver`), capability manifest hook (`capabilities()`), and Ladder IR hooks (`read_ladder_ir`, `compile_ladder_ir`, `write_ladder_ir`).
+- [ladder_ir.py](../src/ladder/core/ladder_ir.py) — Self-contained driver manifest & visual Ladder Diagram IR (`DriverCapabilities`, `InstructionSpec`, `MemoryAreaSpec`, `ConnectionFieldSpec`, `LadderProgram`, `LadderRung`, `LadderNode`, `LadderCompileResult`).
 - [registry.py](../src/ladder/core/registry.py) — `DriverRegistry` (`register`, `get`, `list_drivers`, `discover_all`) with module-level `registry`.
 - [host_usb.py](../src/ladder/core/host_usb.py) — OS-agnostic host USB diagnostics (`query_host_usb_devices`, `scan_linux_sysfs_usb`, `diagnose_usb_access_failure`).
 - [pnp_windows.py](../src/ladder/core/pnp_windows.py) — Windows `Win32_PnPEntity` + `Get-PnpDeviceProperty` + HVCI (`Win32_DeviceGuard`) inspection.
 
-### 2. Omron CP1E Driver (`src/ladder/drivers/omron/`)
+### 2. Built-in Drivers (`src/ladder/drivers/`)
 
-- [memory_map.py](../src/ladder/drivers/omron/memory_map.py) — CP1E-E20SDR-A area definitions (`CIO`, `WR`, `HR`, `AR`, `DM`, `TIM`, `CNT`), aliases, FINS word/bit area codes, and `validate_cp1e_address()`.
-- [fins.py](../src/ladder/drivers/omron/fins.py) — Pure-Python FINS header/command builders (`05 01`, `06 01`, `01 01`, `01 02`, `03 06`, `04 01`, `04 02`), `FINS_END_CODES` table, and response parsers.
-- [usb_framing.py](../src/ladder/drivers/omron/usb_framing.py) — `OmronToolbusFraming` (verified live default), `OmronAbFraming`, `HostLinkFraming`, `LengthPrefixFraming`, `RawFinsFraming`, and read-only probe plan builders.
-- [usb_transport.py](../src/ladder/drivers/omron/usb_transport.py) — `OmronUsbTransport(PlcTransport)` and `inspect_usb_device()` using `pyusb` + `libusb-package`, with Bulk IN ZLP handling and stale-packet draining.
-- [um.py](../src/ladder/drivers/omron/um.py) — `UmInstruction`, `UmProgramInfo`, `decode_cp1e_um()`, and `render_ladder_text()`.
-- [cp1e.py](../src/ladder/drivers/omron/cp1e.py) — `@registry.register` `OmronCP1EDriver(PlcDriver)` tying transport, framing, FINS, and UM inspection together.
+- **`omron/`** (`OmronCP1EDriver`) — USB bulk transport (`pyusb` + `libusb`), Toolbus `0xAB` framing, FINS codec, CP1E memory map, and UM ladder encoder/decoder (`um.py`).
+- **`easycon/`** (`EasyconFX3UEDriver`) — Ethernet TCP `5556` transport, FX framing (`E00`/`E01`/`E10`/`E11`/`E7`/`E8`/`B`), FX3U memory map, and bytecode encoder/decoder (`program.py`).
+- **`openplc/`** (`OpenPlcDriver`) — Hardware-agnostic Modbus TCP & RTU driver (`pymodbus`), OpenPLC IEC 61131-3 <-> Modbus register mapping (`memory_map.py`), and ST code generator (`ladder_codec.py`).
 
-### 3. Frontends (`src/ladder/`)
+### 3. Frontends (`src/ladder/` & `ui/`)
 
+- [web/server.py](../src/ladder/web/server.py) — Localhost FastAPI server (`ladder ui`) serving `/api/*` and the compiled React/Vite visual Ladder IDE (`ui/` -> `src/ladder/web/static/`).
 - [cli.py](../src/ladder/cli.py) — Typer CLI (`ladder`) with Rich tables and `--json` automation mode.
 - [mcp_server.py](../src/ladder/mcp_server.py) — `MCPServer("ladder")` stdio server (`ladder-mcp`) exposing structured read/write tools to AI agents.
 

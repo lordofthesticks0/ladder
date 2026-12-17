@@ -1,81 +1,114 @@
-# ladder
+# Ladder
 
-A universal, OS-agnostic interface for communicating with, inspecting, backing up, and editing industrial PLCs—designed for both engineers and AI agents via CLI (`ladder`), Python API, and MCP server (`ladder-mcp`).
+**An actually-open, OS-agnostic PLC toolkit for humans and AI agents** — built by reverse-engineering proprietary PLC protocols in the open so engineers, researchers, and AI agents can inspect, edit, back up, and talk to industrial controllers without vendor-locked Windows-only software.
 
-## Supported PLCs
+> [!WARNING]
+> **Educational & Research Use Only — Warranty Disclaimer**
+>
+> **Ladder should only ever be used for educational and research purposes.** Communicating with or writing to commercial PLCs using reverse-engineered, third-party software **will most likely void manufacturer warranties** and can actuate connected hardware in unintended ways. Always capture a verified backup first, verify physical outputs are safe, and never deploy unverified logic to safety-critical or production machinery.
 
-| Vendor | Family / Model | Transport | Memory R/W | Ladder Read / Edit / Upload | Status |
+## Why Ladder?
+
+Most PLC tooling locks basic inspection, memory access, and ladder editing behind proprietary Windows GUIs and undocumented USB/Ethernet protocols. **Ladder** documents and implements those protocols openly—and pairs them with a hardware-agnostic OpenPLC / Modbus driver and a localhost visual Ladder Diagram editor:
+
+1. **Localhost Visual Ladder IDE (`ladder ui`)** — Browser-based visual Ladder Diagram editor, instruction palette, live I/O monitor, and register workbench served on `localhost:8765`, with the LD symbol renderer adapted from [OpenPLC Editor](https://github.com/Autonomy-Logic/openplc-editor) (GPL-3.0).
+2. **CLI (`ladder`)** — Cross-platform terminal interface for discovery, USB/TCP/RTU diagnostics, memory & bit R/W, ladder decode/encode/backup/upload, and IEC 61131-3 ST export.
+3. **MCP Server (`ladder-mcp`)** — Structured stdio tools for AI agents, enforcing explicit `confirm=True` safety guards on every write, force, mode switch, or ladder upload.
+
+## Supported PLCs & Drivers
+
+Every driver in `src/ladder/drivers/` is **self-contained**: it owns its transport framing, memory map, instruction catalog, and Ladder IR compiler/decoder.
+
+| Driver | Vendor / Target | Transport | Memory & Bit R/W | Ladder Read / Compile / Write | Status |
 | :--- | :--- | :--- | :--- | :--- | :--- |
-| **Omron** | `CP1E` (`CP1E-E20SDR-A`) | USB (`0590:005B`, Toolbus `0xAB` + FINS) | Yes (`01 01` / `01 02`) | Read, backup & restore (`03 06` / `03 07`) | **Live-verified** |
-| **Easycon** | `FX3UE` (`FX3U`-compatible) | Ethernet TCP `5556` (`0x82` FX protocol) | Yes (`E00` / `E10` / `E7`/`E8`) | Read, decode, encode, upload & restore (`E01` / `E11` / `B`) | **Live-verified** |
-
-Adding a new PLC family requires implementing `PlcTransport` and `@registry.register` `PlcDriver` under `src/ladder/drivers/<vendor>/` (see [docs/reverse_engineer.md](docs/reverse_engineer.md) and [docs/architecture.md](docs/architecture.md)).
-
-## Architecture
-
-- **`src/ladder/core/`** — Vendor-agnostic models (`PlcInfo`, `PlcStatus`, `ReadResult`, `WriteResult`, `DiscoveredDevice`), abstract `PlcTransport` / `PlcDriver`, `DriverRegistry`, and cross-platform USB host diagnostics (`host_usb.py`, `pnp_windows.py`).
-- **`src/ladder/drivers/omron/`** — Omron CP1E USB bulk transport, Toolbus `0xAB` framing, FINS codec, memory map, and User Memory (UM) ladder decoder/uploader.
-- **`src/ladder/drivers/easycon/`** — Easycon FX3UE Ethernet TCP `5556` transport, FX framing (`E00`/`E01`/`E10`/`E11`/`E7`/`E8`/`F71`/`B`), memory map, and FX3U ladder decoder/encoder/uploader.
-- **`src/ladder/cli.py`** — Typer CLI (`ladder`) with Rich output, `--json` mode, dry-run defaults, and `--yes` safety guards on all mutating commands.
-- **`src/ladder/mcp_server.py`** — MCP stdio server (`ladder-mcp`) exposing structured PLC tools to AI agents, enforcing `confirm=True` on every write, force, mode change, or ladder upload.
+| **`openplc`** | **OpenPLC / Hardware-Agnostic Modbus** (OpenPLC Runtime, ESP32, Arduino, VFDs, generic Modbus slaves) | Modbus **TCP** (`:502`) & **RTU** (Serial/RS-485) | `COIL`, `QX`, `DI`, `IX`, `IR`, `IW`, `QW`, `MW`, `MD`, `HR` | Visual LD IR + IEC 61131-3 Structured Text (`.st`) export | **Verified (loopback + mock)** |
+| **`omron_cp1e`** | **Omron `CP1E`** (`CP1E-E20SDR-A`) | USB (`0590:005B`, Toolbus `0xAB` + FINS) | `CIO`, `WR`, `HR`, `AR`, `DM`, `TIM`, `CNT` | Read, backup/restore, & in-place UM LD/LD NOT/OUT (`03 06`/`03 07`) | **Live-verified** |
+| **`easycon_fx3ue`** | **Easycon `FX3UE`** (`FX3U`-compatible) | Ethernet TCP `5556` (`0x82` FX protocol) | `D`, `SD`, `T`, `C`, `C32`, `M`, `SM`, `X`, `Y`, `S`, `CC` | Read, decode, encode, upload & restore (`E01`/`E11`/`B`) | **Live-verified** |
 
 ## Quick Start
 
-### Install
+### 1. Install Backend, CLI & MCP (`uv`)
 
 ```bash
-# With uv
-uv sync --python 3.12
-
-# Or with pip
-python -m venv .venv
-pip install -e .
+git clone https://github.com/lordofthesticks0/ladder.git
+cd ladder
+uv sync
 ```
 
-### Discovery & Basic Commands
+### 2. Optional: Build or Develop the Visual UI (`bun`)
+
+Pre-built static UI assets live under `src/ladder/web/static/`, so `uv run ladder ui` works immediately. If you modify files under `ui/`:
 
 ```bash
-# Discover connected USB and Ethernet PLCs
-ladder discover
+cd ui
+bun install
+bun run typecheck
+bun run build
+```
+
+### 3. Launch the Localhost Visual Ladder IDE
+
+```bash
+uv run ladder ui
+# Opens http://127.0.0.1:8765 (pass --no-browser or --port <N> as needed)
+```
+
+### 4. Basic CLI Commands
+
+```bash
+# Discover connected USB, Ethernet, and serial PLC candidates
+uv run ladder discover
+
+# OpenPLC / Hardware-Agnostic Modbus (TCP or RTU)
+uv run ladder openplc info --host 127.0.0.1 --port 502
+uv run ladder openplc read MW 0 --count 4
+uv run ladder openplc write MW 0 42 --yes
+uv run ladder openplc read-bit QX 0 0
+uv run ladder openplc write-bit QX 0 0 1 --yes
+uv run ladder openplc read HR 100 --transport rtu --serial-port /dev/ttyUSB0 --baudrate 9600
 
 # Easycon FX3UE (Ethernet TCP 5556)
-ladder easycon info --host 192.168.1.10
-ladder easycon status --host 192.168.1.10
-ladder easycon ladder --host 192.168.1.10
-ladder easycon backup captures/fx3ue_backup.bin --host 192.168.1.10
-ladder easycon upload my_ladder.txt --host 192.168.1.10          # dry-run
-ladder easycon upload my_ladder.txt --host 192.168.1.10 --yes    # live upload
+uv run ladder easycon info --host 192.168.1.10
+uv run ladder easycon ladder --host 192.168.1.10
+uv run ladder easycon backup captures/fx3ue_backup.bin --host 192.168.1.10
+uv run ladder easycon upload my_ladder.txt --host 192.168.1.10          # dry-run
+uv run ladder easycon upload my_ladder.txt --host 192.168.1.10 --yes    # live upload
 
 # Omron CP1E (USB)
-ladder omron inspect
-ladder omron info
-ladder omron status
-ladder omron ladder --raw
-ladder omron backup captures/cp1e_backup.bin
-ladder omron read DM 0 --count 4
-ladder omron write DM 0 42 --yes
+uv run ladder omron inspect
+uv run ladder omron info
+uv run ladder omron ladder --raw
+uv run ladder omron backup captures/cp1e_backup.bin
+uv run ladder omron read DM 0 --count 4
 ```
 
-### Safety Model
-
-- **Read-only by default:** Inspection, probing, and backup commands never mutate PLC state.
-- **Explicit confirmation on mutations:** CLI writes, bit forces, `STOP`/`RUN`, and ladder uploads require `--yes`; MCP tools require `confirm=True`.
-- **Backup before write:** Always capture a verified `.bin` + `.json` (SHA-256) backup before modifying program memory.
-
-### MCP Server (for AI Agents)
-
-Start the stdio MCP server:
+### 5. MCP Server (for AI Agents)
 
 ```bash
-ladder-mcp
+uv run ladder-mcp
 ```
 
-See [docs/cli-and-mcp.md](docs/cli-and-mcp.md) for the full list of CLI subcommands, MCP tools, and client configuration.
+See [docs/cli-and-mcp.md](docs/cli-and-mcp.md) for the complete list of CLI commands, MCP tools, and client JSON config.
+
+## Contributing (Humans & AI Agents Welcome)
+
+Because we are actively reverse-engineering proprietary PLC protocols in the open, contributions from both human engineers and AI coding agents are welcome:
+
+- Follow the playbook in [docs/reverse_engineer.md](docs/reverse_engineer.md) to probe new hardware safely (read-only first, capture hex traces under `captures/`, document everything under `docs/`).
+- Implement a self-contained driver under `src/ladder/drivers/<vendor>/` (`PlcDriver`, `capabilities()`, `read_ladder_ir()`, `compile_ladder_ir()`, `write_ladder_ir()`) so the localhost UI picks up your instructions and memory areas automatically.
+- Add offline unit tests using mock/in-memory transports (`uv run pytest -v`).
+
+## Safety Model
+
+- **Read-only by default:** Discovery, probing, inspection, and backup commands never mutate PLC state.
+- **Explicit confirmation on every write:** CLI mutations require `--yes`, MCP tools require `confirm=True`, and the localhost HTTP API rejects unconfirmed live writes with HTTP `400` and prompts via an explicit confirmation modal in the UI.
+- **Backup before modifying:** Always capture `.bin` + `.json` (SHA-256) backups before touching program memory.
 
 ## Documentation
 
 - [Documentation Index](docs/README.md) — Support matrix and roadmap
-- [Architecture](docs/architecture.md) — Core abstractions and adding new PLC drivers
+- [Architecture](docs/architecture.md) — Core abstractions, Ladder IR, localhost web server, and driver guide
+- [OpenPLC / Modbus TCP & RTU Driver](docs/openplc-modbus.md) — IEC 61131-3 <-> Modbus mapping, CLI/MCP, and ST export
 - [Setup & USB Drivers](docs/setup-and-drivers.md) — Python setup and Windows/Linux/macOS USB access
 - [CLI & MCP Server Reference](docs/cli-and-mcp.md) — All `ladder` CLI commands and `ladder-mcp` tools
 - [PLC Reverse-Engineering Guide](docs/reverse_engineer.md) — Playbook for safely reverse-engineering new PLCs
@@ -83,10 +116,9 @@ See [docs/cli-and-mcp.md](docs/cli-and-mcp.md) for the full list of CLI subcomma
 - **Omron CP1E:** [USB & FINS Protocol](docs/protocol-omron-usb-fins.md) · [UM & Ladder Format](docs/omron-cp1e-um-format.md) · [Hardware Profile](docs/omron-cp1e-e20sdr-a.md)
 - [Development & Testing](docs/development-and-testing.md) — Repo layout and offline `pytest` suite
 
-## Repository Layout
+## License & Attribution
 
-- `src/ladder/` — Core abstractions, vendor drivers, CLI, and MCP server
-- `tests/` — Offline unit & mock-transport tests (`pytest -v`)
-- `docs/` — Protocol specs, workflows, programming references, and hardware profiles
-- `captures/` — Local packet captures, probe logs, and binary backups (gitignored)
-- `tools/` — Helper utilities (e.g., `tools/easycon_tcp_proxy.py` for passive TCP capture)
+- **Ladder** is licensed under the **GNU Affero General Public License v3.0** ([LICENSE](LICENSE)).
+- The visual Ladder Diagram symbol geometry, palette, and contact/coil SVG renderer in `ui/src/openplc-ladder/` are adapted from **OpenPLC Editor** by **Autonomy Logic** ([Autonomy-Logic/openplc-editor](https://github.com/Autonomy-Logic/openplc-editor)), licensed under **GPL-3.0-only**.
+- Standard IEC 61131-3 <-> Modbus register/coil mapping conventions follow **OpenPLC Runtime** ([Autonomy-Logic/openplc-runtime](https://github.com/Autonomy-Logic/openplc-runtime), `GPL-3.0-only`).
+- See [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) for full attribution details.

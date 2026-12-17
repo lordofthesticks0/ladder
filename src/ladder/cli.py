@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import webbrowser
 from pathlib import Path
 
 import typer
@@ -17,6 +18,13 @@ from ladder.drivers.easycon.fx3ue import EasyconFX3UEDriver
 from ladder.drivers.easycon.transport import DEFAULT_EASYCON_HOST, DEFAULT_EASYCON_PORT
 from ladder.drivers.omron.cp1e import OmronCP1EDriver
 from ladder.drivers.omron.usb_transport import OMRON_CP1E_PID, OMRON_VID, inspect_usb_device
+from ladder.drivers.openplc.driver import (
+    DEFAULT_MODBUS_HOST,
+    DEFAULT_MODBUS_TCP_PORT,
+    OpenPlcDriver,
+)
+from ladder.drivers.openplc.ladder_codec import parse_st_or_json_to_ladder
+from ladder.web.server import run_server
 
 app = typer.Typer(
     name="ladder",
@@ -35,6 +43,12 @@ easycon_app = typer.Typer(
     no_args_is_help=True,
 )
 app.add_typer(easycon_app, name="easycon")
+openplc_app = typer.Typer(
+    name="openplc",
+    help="OpenPLC / hardware-agnostic Modbus TCP & RTU commands.",
+    no_args_is_help=True,
+)
+app.add_typer(openplc_app, name="openplc")
 
 console = Console()
 
@@ -637,6 +651,222 @@ def easycon_upload(
         console.print(f"[red]Error:[/red] {exc}")
         raise typer.Exit(code=1) from exc
     typer.echo(json.dumps(result, indent=2))
+
+
+def _make_openplc_driver(
+    transport: str,
+    host: str,
+    port: int,
+    serial_port: str,
+    baudrate: int,
+    unit_id: int,
+) -> OpenPlcDriver:
+    mode = transport.strip().lower()
+    if mode not in ("tcp", "rtu"):
+        raise PlcDriverError(f"Unsupported Modbus transport {transport!r}; expected 'tcp' or 'rtu'.")
+    return OpenPlcDriver(
+        transport_mode=mode,  # type: ignore[arg-type]
+        host=host,
+        port=port,
+        serial_port=serial_port,
+        baudrate=baudrate,
+        unit_id=unit_id,
+    )
+
+
+@openplc_app.command("info")
+def openplc_info(
+    transport: str = typer.Option("tcp", "--transport", "-t", help="Modbus transport: tcp or rtu."),
+    host: str = typer.Option(DEFAULT_MODBUS_HOST, "--host", help="Modbus TCP host IP."),
+    port: int = typer.Option(DEFAULT_MODBUS_TCP_PORT, "--port", help="Modbus TCP port."),
+    serial_port: str = typer.Option("", "--serial-port", help="Serial port for Modbus RTU."),
+    baudrate: int = typer.Option(9600, "--baudrate", help="Modbus RTU baudrate."),
+    unit_id: int = typer.Option(1, "--unit-id", help="Modbus unit/slave ID."),
+) -> None:
+    """Connect and report OpenPLC / Modbus target metadata."""
+    try:
+        with _make_openplc_driver(transport, host, port, serial_port, baudrate, unit_id) as plc:
+            info = plc.get_info()
+    except PlcDriverError as exc:
+        console.print(f"[red]Error:[/red] {exc}")
+        raise typer.Exit(code=1) from exc
+    typer.echo(json.dumps(info.model_dump(mode="json"), indent=2))
+
+
+@openplc_app.command("status")
+def openplc_status(
+    transport: str = typer.Option("tcp", "--transport", "-t", help="Modbus transport: tcp or rtu."),
+    host: str = typer.Option(DEFAULT_MODBUS_HOST, "--host", help="Modbus TCP host IP."),
+    port: int = typer.Option(DEFAULT_MODBUS_TCP_PORT, "--port", help="Modbus TCP port."),
+    serial_port: str = typer.Option("", "--serial-port", help="Serial port for Modbus RTU."),
+    baudrate: int = typer.Option(9600, "--baudrate", help="Modbus RTU baudrate."),
+    unit_id: int = typer.Option(1, "--unit-id", help="Modbus unit/slave ID."),
+) -> None:
+    """Check OpenPLC / Modbus target status via read-only probe."""
+    try:
+        with _make_openplc_driver(transport, host, port, serial_port, baudrate, unit_id) as plc:
+            status = plc.get_status()
+    except PlcDriverError as exc:
+        console.print(f"[red]Error:[/red] {exc}")
+        raise typer.Exit(code=1) from exc
+    typer.echo(json.dumps(status.model_dump(mode="json"), indent=2))
+
+
+@openplc_app.command("read")
+def openplc_read(
+    area: str = typer.Argument(..., help="Area (COIL, QX, DI, IX, IR, IW, QW, MW, MD, HR)."),
+    address: int = typer.Argument(..., help="Starting address/word/byte index."),
+    count: int = typer.Option(1, "--count", "-c", min=1, help="Number of elements to read."),
+    transport: str = typer.Option("tcp", "--transport", "-t", help="Modbus transport: tcp or rtu."),
+    host: str = typer.Option(DEFAULT_MODBUS_HOST, "--host", help="Modbus TCP host IP."),
+    port: int = typer.Option(DEFAULT_MODBUS_TCP_PORT, "--port", help="Modbus TCP port."),
+    serial_port: str = typer.Option("", "--serial-port", help="Serial port for Modbus RTU."),
+    baudrate: int = typer.Option(9600, "--baudrate", help="Modbus RTU baudrate."),
+    unit_id: int = typer.Option(1, "--unit-id", help="Modbus unit/slave ID."),
+) -> None:
+    """Read registers or coils from an OpenPLC / Modbus target."""
+    try:
+        with _make_openplc_driver(transport, host, port, serial_port, baudrate, unit_id) as plc:
+            result = plc.read_memory(area=area, address=address, count=count)
+    except PlcDriverError as exc:
+        console.print(f"[red]Error:[/red] {exc}")
+        raise typer.Exit(code=1) from exc
+    typer.echo(json.dumps(result.model_dump(mode="json"), indent=2))
+
+
+@openplc_app.command("write")
+def openplc_write(
+    area: str = typer.Argument(..., help="Writable area (COIL, QX, QW, MW, MD, HR)."),
+    address: int = typer.Argument(..., help="Starting address/word/byte index."),
+    values: list[str] = typer.Argument(..., help="Values (decimal or 0x hex)."),
+    transport: str = typer.Option("tcp", "--transport", "-t", help="Modbus transport: tcp or rtu."),
+    host: str = typer.Option(DEFAULT_MODBUS_HOST, "--host", help="Modbus TCP host IP."),
+    port: int = typer.Option(DEFAULT_MODBUS_TCP_PORT, "--port", help="Modbus TCP port."),
+    serial_port: str = typer.Option("", "--serial-port", help="Serial port for Modbus RTU."),
+    baudrate: int = typer.Option(9600, "--baudrate", help="Modbus RTU baudrate."),
+    unit_id: int = typer.Option(1, "--unit-id", help="Modbus unit/slave ID."),
+    yes: bool = typer.Option(False, "--yes", help="Confirm live write to the Modbus target."),
+) -> None:
+    """Write registers/coils to an OpenPLC / Modbus target (dry-run unless --yes)."""
+    parsed_values = [_parse_int(v) for v in values]
+    try:
+        plc = _make_openplc_driver(transport, host, port, serial_port, baudrate, unit_id)
+        if not yes:
+            result = plc.write_memory(area=area, address=address, values=parsed_values, dry_run=True)
+            console.print("[yellow]Dry-run only (pass --yes to write to Modbus target):[/yellow]")
+            typer.echo(json.dumps(result.model_dump(mode="json"), indent=2))
+            return
+        with plc:
+            result = plc.write_memory(area=area, address=address, values=parsed_values, dry_run=False)
+    except PlcDriverError as exc:
+        console.print(f"[red]Error:[/red] {exc}")
+        raise typer.Exit(code=1) from exc
+    typer.echo(json.dumps(result.model_dump(mode="json"), indent=2))
+
+
+@openplc_app.command("read-bit")
+def openplc_read_bit(
+    area: str = typer.Argument(..., help="Bit area (COIL, QX, DI, IX, QW, MW, HR)."),
+    word: int = typer.Argument(..., help="Word or IEC byte index."),
+    bit: int = typer.Argument(..., help="Bit offset (0..7 for QX/IX, 0..15 for COIL/DI/HR/MW/QW)."),
+    transport: str = typer.Option("tcp", "--transport", "-t", help="Modbus transport: tcp or rtu."),
+    host: str = typer.Option(DEFAULT_MODBUS_HOST, "--host", help="Modbus TCP host IP."),
+    port: int = typer.Option(DEFAULT_MODBUS_TCP_PORT, "--port", help="Modbus TCP port."),
+    serial_port: str = typer.Option("", "--serial-port", help="Serial port for Modbus RTU."),
+    baudrate: int = typer.Option(9600, "--baudrate", help="Modbus RTU baudrate."),
+    unit_id: int = typer.Option(1, "--unit-id", help="Modbus unit/slave ID."),
+) -> None:
+    """Read a single boolean bit from an OpenPLC / Modbus target."""
+    try:
+        with _make_openplc_driver(transport, host, port, serial_port, baudrate, unit_id) as plc:
+            state = plc.read_bit(area=area, word=word, bit=bit)
+    except PlcDriverError as exc:
+        console.print(f"[red]Error:[/red] {exc}")
+        raise typer.Exit(code=1) from exc
+    typer.echo(json.dumps({"area": area.upper(), "word": word, "bit": bit, "value": state}, indent=2))
+
+
+@openplc_app.command("write-bit")
+def openplc_write_bit(
+    area: str = typer.Argument(..., help="Writable bit area (COIL, QX, QW, MW, HR)."),
+    word: int = typer.Argument(..., help="Word or IEC byte index."),
+    bit: int = typer.Argument(..., help="Bit offset."),
+    state: str = typer.Argument(..., help="Target state: 1/0 or on/off."),
+    transport: str = typer.Option("tcp", "--transport", "-t", help="Modbus transport: tcp or rtu."),
+    host: str = typer.Option(DEFAULT_MODBUS_HOST, "--host", help="Modbus TCP host IP."),
+    port: int = typer.Option(DEFAULT_MODBUS_TCP_PORT, "--port", help="Modbus TCP port."),
+    serial_port: str = typer.Option("", "--serial-port", help="Serial port for Modbus RTU."),
+    baudrate: int = typer.Option(9600, "--baudrate", help="Modbus RTU baudrate."),
+    unit_id: int = typer.Option(1, "--unit-id", help="Modbus unit/slave ID."),
+    yes: bool = typer.Option(False, "--yes", help="Confirm live bit write to Modbus target."),
+) -> None:
+    """Write a single boolean bit on an OpenPLC / Modbus target (dry-run unless --yes)."""
+    val_str = state.strip().lower()
+    if val_str in ("1", "on", "true"):
+        val = True
+    elif val_str in ("0", "off", "false"):
+        val = False
+    else:
+        console.print(f"[red]Error:[/red] Invalid state {state!r}; expected on/off or 1/0.")
+        raise typer.Exit(code=1)
+    try:
+        plc = _make_openplc_driver(transport, host, port, serial_port, baudrate, unit_id)
+        if not yes:
+            result = plc.write_bit(area=area, word=word, bit=bit, value=val, dry_run=True)
+            console.print("[yellow]Dry-run only (pass --yes to write bit to Modbus target):[/yellow]")
+            typer.echo(json.dumps(result.model_dump(mode="json"), indent=2))
+            return
+        with plc:
+            result = plc.write_bit(area=area, word=word, bit=bit, value=val, dry_run=False)
+    except PlcDriverError as exc:
+        console.print(f"[red]Error:[/red] {exc}")
+        raise typer.Exit(code=1) from exc
+    typer.echo(json.dumps(result.model_dump(mode="json"), indent=2))
+
+
+@openplc_app.command("export-st")
+def openplc_export_st(
+    ladder_json: Path = typer.Argument(..., help="Path to a LadderProgram .json file."),
+    out: Path | None = typer.Option(None, "--out", "-o", help="Optional output .st file path."),
+) -> None:
+    """Compile a LadderProgram JSON file into OpenPLC IEC 61131-3 Structured Text (.st)."""
+    if not ladder_json.exists():
+        console.print(f"[red]Error:[/red] File not found: {ladder_json}")
+        raise typer.Exit(code=1)
+    try:
+        prog = parse_st_or_json_to_ladder(ladder_json.read_text(encoding="utf-8"))
+        drv = OpenPlcDriver()
+        compiled = drv.compile_ladder_ir(prog)
+        if not compiled.valid:
+            console.print(f"[red]Compile error:[/red] {'; '.join(compiled.errors)}")
+            raise typer.Exit(code=1)
+        if out is not None:
+            out.parent.mkdir(parents=True, exist_ok=True)
+            out.write_text(compiled.code, encoding="utf-8")
+            console.print(f"[green]Wrote IEC 61131-3 ST to[/green] {out}")
+        else:
+            typer.echo(compiled.code)
+    except PlcDriverError as exc:
+        console.print(f"[red]Error:[/red] {exc}")
+        raise typer.Exit(code=1) from exc
+
+
+@app.command("ui")
+def launch_ui(
+    host: str = typer.Option("127.0.0.1", "--host", help="Local bind address for the Ladder IDE server."),
+    port: int = typer.Option(8765, "--port", help="HTTP port for the localhost Ladder IDE."),
+    no_browser: bool = typer.Option(False, "--no-browser", help="Do not automatically open the browser."),
+) -> None:
+    """Launch the localhost visual Ladder IDE and register workbench."""
+    url = f"http://{host}:{port}"
+    console.print(f"[bold cyan]Ladder Localhost IDE[/bold cyan] starting at [link={url}]{url}[/link]")
+    console.print(
+        "[yellow]Educational & Research Use Only:[/yellow] using third-party/reverse-engineered "
+        "tools on commercial PLCs may void warranties. Always back up first."
+    )
+    if not no_browser:
+        webbrowser.open(url)
+    run_server(host=host, port=port)
 
 
 if __name__ == "__main__":

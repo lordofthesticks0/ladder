@@ -4,7 +4,9 @@ from __future__ import annotations
 
 from abc import ABC, abstractmethod
 from types import TracebackType
+from typing import Any
 
+from ladder.core.ladder_ir import DriverCapabilities, LadderCompileResult, LadderProgram
 from ladder.core.models import (
     DiscoveredDevice,
     PlcInfo,
@@ -123,6 +125,33 @@ class PlcDriver(ABC):
     @abstractmethod
     def raw_exchange(self, payload: bytes, timeout_ms: int = 2000) -> bytes:
         """Send raw transport bytes for protocol research and diagnostics."""
+
+    @classmethod
+    def capabilities(cls) -> DriverCapabilities:
+        """Return self-contained capabilities, memory areas, and instruction set for this driver."""
+        return DriverCapabilities(
+            driver_name=cls.name,
+            vendor=cls.vendor,
+            display_name=f"{cls.vendor} ({cls.name})",
+            supported_models=list(cls.supported_models),
+        )
+
+    def read_ladder_ir(self) -> LadderProgram:
+        """Read the active program from the PLC and convert it to LadderProgram IR."""
+        raise NotImplementedError(f"Driver '{self.name}' does not implement read_ladder_ir().")
+
+    def compile_ladder_ir(self, program: LadderProgram) -> LadderCompileResult:
+        """Validate and compile a LadderProgram IR into the target driver's native representation."""
+        raise NotImplementedError(f"Driver '{self.name}' does not implement compile_ladder_ir().")
+
+    def write_ladder_ir(
+        self,
+        program: LadderProgram,
+        *,
+        dry_run: bool = False,
+    ) -> dict[str, Any]:
+        """Compile and write a LadderProgram IR to the PLC (dry-run by default when requested)."""
+        raise NotImplementedError(f"Driver '{self.name}' does not implement write_ladder_ir().")
 
     def __enter__(self) -> PlcDriver:
         self.connect()
