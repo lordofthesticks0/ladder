@@ -7,7 +7,7 @@ from typing import Any
 
 from pydantic import BaseModel, Field
 
-from openplc.core.driver import PlcProtocolError
+from ladder.core.driver import PlcProtocolError
 
 PARAM_BASE_ADDR = 0x8000
 PARAM_SIZE_BYTES = 0x5C

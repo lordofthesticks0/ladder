@@ -3,14 +3,14 @@
 ## Repository Layout
 
 ```text
-openplc/
+ladder/
 ├── docs/                           # Architecture, setup, protocol, UM, and CLI/MCP docs
 ├── captures/                       # Local probe logs & packet captures (gitignored)
 ├── tools/                          # Ad-hoc reverse-engineering scripts
-├── src/openplc/
+├── src/ladder/
 │   ├── __init__.py
-│   ├── cli.py                      # Typer CLI entry point (`openplc`)
-│   ├── mcp_server.py               # MCP stdio server entry point (`openplc-mcp`)
+│   ├── cli.py                      # Typer CLI entry point (`ladder`)
+│   ├── mcp_server.py               # MCP stdio server entry point (`ladder-mcp`)
 │   ├── core/
 │   │   ├── driver.py               # PlcTransport, PlcDriver, exception hierarchy
 │   │   ├── host_usb.py             # Cross-platform USB diagnostics (Win32/Linux/macOS)
@@ -51,6 +51,6 @@ All unit tests run **offline** without requiring physical PLC hardware.
 When exploring a new Omron device or USB framing variant:
 
 1. Keep probes **strictly read-only** (`05 01`, `06 01`, `03 06`, `01 01`).
-2. Run `uv run openplc omron probe --timeout 300 --no-stop-on-reply` to test all candidate wrappers and save full `request_hex` / `response_hex` / hex dumps under `captures/`.
+2. Run `uv run ladder omron probe --timeout 300 --no-stop-on-reply` to test all candidate wrappers and save full `request_hex` / `response_hex` / hex dumps under `captures/`.
 3. Note that `captures/*.json`, `*.pcap`, `*.pcapng`, `*.bin`, and `*.log` are gitignored so local hardware traces do not clutter commits.
 4. Once a wire format is verified on hardware, add a real-capture regression test vector to `tests/test_usb_framing.py` or `tests/test_um.py` and document the findings in `docs/`.

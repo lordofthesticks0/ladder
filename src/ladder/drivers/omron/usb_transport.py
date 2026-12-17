@@ -7,9 +7,9 @@ import time
 import usb.core
 import usb.util
 
-from openplc.core.driver import PlcAccessDeniedError, PlcTransport, PlcTransportError
-from openplc.core.host_usb import diagnose_usb_access_failure
-from openplc.core.models import UsbDeviceDescriptor, UsbEndpointInfo
+from ladder.core.driver import PlcAccessDeniedError, PlcTransport, PlcTransportError
+from ladder.core.host_usb import diagnose_usb_access_failure
+from ladder.core.models import UsbDeviceDescriptor, UsbEndpointInfo
 
 OMRON_VID = 0x0590
 OMRON_CP1E_PID = 0x005B

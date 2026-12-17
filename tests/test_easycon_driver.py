@@ -6,10 +6,10 @@ from pathlib import Path
 
 import pytest
 
-from openplc.core.driver import PlcProtocolError, PlcTransport
-from openplc.core.models import PlcMode
-from openplc.drivers.easycon.fx3ue import EasyconFX3UEDriver
-from openplc.drivers.easycon.protocol import FX_REQ_STX, build_fx_frame
+from ladder.core.driver import PlcProtocolError, PlcTransport
+from ladder.core.models import PlcMode
+from ladder.drivers.easycon.fx3ue import EasyconFX3UEDriver
+from ladder.drivers.easycon.protocol import FX_REQ_STX, build_fx_frame
 
 
 class MockEasyconTransport(PlcTransport):

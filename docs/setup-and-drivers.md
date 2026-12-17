@@ -1,6 +1,6 @@
 # Setup & Cross-Platform USB Drivers
 
-`openplc` runs on **Python 3.11+** (tested on **CPython 3.12.16**) and uses `pyusb` + `libusb` (`libusb-package`) so user-space USB communication works consistently across **Windows, Linux, and macOS**.
+`ladder` runs on **Python 3.11+** (tested on **CPython 3.12.16**) and uses `pyusb` + `libusb` (`libusb-package`) so user-space USB communication works consistently across **Windows, Linux, and macOS**.
 
 ## 1. Python Environment Setup (`uv`)
 
@@ -8,13 +8,13 @@
 uv sync --python 3.12
 ```
 
-This creates `.venv`, resolves locked dependencies from `uv.lock`, and installs the `openplc` and `openplc-mcp` console entry points.
+This creates `.venv`, resolves locked dependencies from `uv.lock`, and installs the `ladder` and `ladder-mcp` console entry points.
 
 Quick sanity check:
 
 ```bash
-uv run openplc discover
-uv run openplc omron inspect
+uv run ladder discover
+uv run ladder omron inspect
 ```
 
 ---
@@ -34,10 +34,10 @@ On Windows 11 systems with **Memory Integrity (HVCI)** active (`Win32_DeviceGuar
 3. In the device dropdown, select **`OMRON-PLC`** (or **`OMRON SYSMAC PLC Device`**) and verify the USB ID fields show **`0590`** and **`005B`**.
 4. Confirm the target driver box says **`WinUSB`** (e.g. `v6.1.7600.16385`).
 5. Click **Replace Driver** and wait for `The driver was installed successfully.`
-6. Verify with `openplc`:
+6. Verify with `ladder`:
    ```powershell
-   uv run openplc discover
-   uv run openplc omron inspect
+   uv run ladder discover
+   uv run ladder omron inspect
    ```
    Expected result: `Service: WinUSB`, `Ready: YES`, `Accessible (libusb): True`, with Bulk IN (`0x82`) and Bulk OUT (`0x01`).
 
@@ -52,7 +52,7 @@ If you later want to use CX-Programmer with Omron's driver on a host where `NSX_
 
 ## 3. Linux Setup (`udev` Rules)
 
-On Linux, `libusb` opens the device node under `/dev/bus/usb/<bus>/<dev>` directly with no kernel driver replacement required. If non-root users hit permission errors, `openplc discover` checks `/sys/bus/usb/devices` and `/dev/bus/usb` permissions and prints the required `udev` rule.
+On Linux, `libusb` opens the device node under `/dev/bus/usb/<bus>/<dev>` directly with no kernel driver replacement required. If non-root users hit permission errors, `ladder discover` checks `/sys/bus/usb/devices` and `/dev/bus/usb` permissions and prints the required `udev` rule.
 
 Create `/etc/udev/rules.d/99-omron-plc.rules`:
 
@@ -79,4 +79,4 @@ Ensure your user belongs to `plugdev` (`sudo usermod -aG plugdev "$USER"`).
 brew install libusb
 ```
 
-When `libusb` cannot enumerate the device, `openplc` falls back to `ioreg -p IOUSB -l -w 0` via `core/host_usb.py` to report whether the PLC is visible at the OS IORegistry level.
+When `libusb` cannot enumerate the device, `ladder` falls back to `ioreg -p IOUSB -l -w 0` via `core/host_usb.py` to report whether the PLC is visible at the OS IORegistry level.

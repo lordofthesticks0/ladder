@@ -1,6 +1,6 @@
 # Omron CP1E User Memory (UM) & Ladder Bytecode Format
 
-This document captures everything observed by reading the live User Memory (UM) of the **Omron CP1E-E20SDR-A** (`FW 01.1E`) via FINS `03 06` (`PROGRAM AREA READ`), implemented in [fins.py](file:///c:/Users/fachr/Projects/openplc/src/openplc/drivers/omron/fins.py) and [um.py](file:///c:/Users/fachr/Projects/openplc/src/openplc/drivers/omron/um.py).
+This document captures everything observed by reading the live User Memory (UM) of the **Omron CP1E-E20SDR-A** (`FW 01.1E`) via FINS `03 06` (`PROGRAM AREA READ`), implemented in [fins.py](../src/ladder/drivers/omron/fins.py) and [um.py](../src/ladder/drivers/omron/um.py).
 
 ## 1. Reading User Memory via FINS `03 06`
 

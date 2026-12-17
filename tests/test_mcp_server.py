@@ -1,11 +1,11 @@
-"""Tests for the openplc FastMCP server registration and safety guards."""
+"""Tests for the ladder FastMCP server registration and safety guards."""
 
 import asyncio
 
 import pytest
 
-from openplc.core.driver import PlcDriverError
-from openplc.mcp_server import (
+from ladder.core.driver import PlcDriverError
+from ladder.mcp_server import (
     easycon_force_coil,
     easycon_restore_program,
     easycon_run,

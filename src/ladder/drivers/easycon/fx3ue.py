@@ -12,8 +12,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-from openplc.core.driver import PlcDriver, PlcProtocolError, PlcTransport
-from openplc.core.models import (
+from ladder.core.driver import PlcDriver, PlcProtocolError, PlcTransport
+from ladder.core.models import (
     DiscoveredDevice,
     MemoryDataType,
     PlcInfo,
@@ -23,14 +23,14 @@ from openplc.core.models import (
     TransportType,
     WriteResult,
 )
-from openplc.core.registry import registry
-from openplc.drivers.easycon.memory_map import (
+from ladder.core.registry import registry
+from ladder.drivers.easycon.memory_map import (
     compute_e00_bit_address,
     compute_e00_word_address,
     parse_device_address,
     resolve_fx3u_area,
 )
-from openplc.drivers.easycon.program import (
+from ladder.drivers.easycon.program import (
     LADDER_BASE_ADDR,
     PARAM_BASE_ADDR,
     PARAM_SIZE_BYTES,
@@ -39,7 +39,7 @@ from openplc.drivers.easycon.program import (
     encode_fx3u_program,
     trim_fx3u_ladder_bytes,
 )
-from openplc.drivers.easycon.protocol import (
+from ladder.drivers.easycon.protocol import (
     FX_ENQ,
     FX_PROGRAM_WRITE_MODE_ADDR,
     FX_REMOTE_RUN_ENABLE_ADDR,
@@ -63,7 +63,7 @@ from openplc.drivers.easycon.protocol import (
     format_hex_dump,
     parse_fx_response,
 )
-from openplc.drivers.easycon.transport import (
+from ladder.drivers.easycon.transport import (
     DEFAULT_EASYCON_HOST,
     DEFAULT_EASYCON_PORT,
     EasyconTcpTransport,
@@ -71,8 +71,8 @@ from openplc.drivers.easycon.transport import (
 
 
 def _candidate_hosts_from_env_or_arp() -> list[str]:
-    """Collect candidate IPv4 hosts from `OPENPLC_EASYCON_HOSTS` or Linux `/proc/net/arp`."""
-    env_hosts = os.environ.get("OPENPLC_EASYCON_HOSTS")
+    """Collect candidate IPv4 hosts from `LADDER_EASYCON_HOSTS` or Linux `/proc/net/arp`."""
+    env_hosts = os.environ.get("LADDER_EASYCON_HOSTS")
     if env_hosts is not None:
         return [item.strip() for item in env_hosts.split(",") if item.strip()]
 
@@ -692,6 +692,6 @@ class EasyconFX3UEDriver(PlcDriver):
 
 def build_fx_oob_e01() -> bytes:
     """Build an out-of-range `E01 0x0000` read-only probe frame expected to elicit `0x15` NAK."""
-    from openplc.drivers.easycon.protocol import build_fx_frame
+    from ladder.drivers.easycon.protocol import build_fx_frame
 
     return build_fx_frame(b"E01000010")

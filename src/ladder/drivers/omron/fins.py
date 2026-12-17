@@ -4,8 +4,8 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from openplc.core.driver import PlcProtocolError
-from openplc.core.models import PlcInfo, PlcMode, PlcStatus, TransportType
+from ladder.core.driver import PlcProtocolError
+from ladder.core.models import PlcInfo, PlcMode, PlcStatus, TransportType
 
 FINS_END_CODES: dict[int, str] = {
     0x0000: "Normal completion",

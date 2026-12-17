@@ -2,14 +2,14 @@
 
 import pytest
 
-from openplc.core.driver import PlcProtocolError
-from openplc.core.models import PlcMode, TransportType
-from openplc.drivers.easycon.memory_map import (
+from ladder.core.driver import PlcProtocolError
+from ladder.core.models import PlcMode, TransportType
+from ladder.drivers.easycon.memory_map import (
     compute_e00_bit_address,
     compute_e00_word_address,
     parse_device_address,
 )
-from openplc.drivers.easycon.protocol import (
+from ladder.drivers.easycon.protocol import (
     build_device_read,
     build_device_write,
     build_enq,
@@ -151,7 +151,7 @@ def test_memory_map_addressing_and_validation() -> None:
 
 
 def test_gxworks2_write_and_control_frames_match_live_captures() -> None:
-    from openplc.drivers.easycon.protocol import (
+    from ladder.drivers.easycon.protocol import (
         FX_PROGRAM_WRITE_MODE_ADDR,
         FX_REMOTE_RUN_ENABLE_ADDR,
         FX_REMOTE_RUN_EXEC_ADDR,

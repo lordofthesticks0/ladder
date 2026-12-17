@@ -1,6 +1,6 @@
 # Easycon FX3UE Program & Bytecode Format (`E01 0x8000` / `0x805C`)
 
-This document describes the FX3U parameter block and compiled ladder bytecode read live from `192.168.1.10` via `E01` and implemented in [src/openplc/drivers/easycon/program.py](../src/openplc/drivers/easycon/program.py).
+This document describes the FX3U parameter block and compiled ladder bytecode read live from `192.168.1.10` via `E01` and implemented in [src/ladder/drivers/easycon/program.py](../src/ladder/drivers/easycon/program.py).
 
 ---
 

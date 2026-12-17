@@ -80,7 +80,7 @@ On the Easycon FX3UE, `E01 0x8000` reads from the 92-byte parameter buffer (`0x8
 
 ## 4. Verified `E00` Memory Map
 
-Implemented in [src/openplc/drivers/easycon/memory_map.py](../src/openplc/drivers/easycon/memory_map.py):
+Implemented in [src/ladder/drivers/easycon/memory_map.py](../src/ladder/drivers/easycon/memory_map.py):
 
 | Area | PLC Range | Type | `E00` Base & Formula | Verification |
 | :--- | :--- | :--- | :--- | :--- |

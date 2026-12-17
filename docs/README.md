@@ -1,6 +1,6 @@
-# openplc Documentation
+# ladder Documentation
 
-Welcome to the **openplc** documentation—a universal, OS-agnostic interface for communicating with and inspecting industrial PLCs from both developer tooling and AI agents (CLI + MCP).
+Welcome to the **ladder** documentation—a universal, OS-agnostic interface for communicating with and inspecting industrial PLCs from both developer tooling and AI agents (CLI + MCP).
 
 ## Documentation Index
 
@@ -16,9 +16,9 @@ Welcome to the **openplc** documentation—a universal, OS-agnostic interface fo
 | [Easycon FX3UE Hardware Profile](easycon-fx3ue.md) | Hardware specs, live `192.168.1.10` baseline readings, and I/O mapping |
 | [Easycon FX3UE End-to-End Workflow](easycon-fx3ue-workflow.md) | Step-by-step workflow for inspecting, backing up, editing, uploading, and restoring FX3UE ladders via CLI, Python, and MCP |
 | [Easycon FX3UE Programming & Logic Reference](easycon-fx3ue-programming-manual.md) | Official V2.8 manual distilled: device ranges, supported/unsupported instructions, `RD3A`/`WR3A`, `ADPRW`, ENET `FROM`/`TO`, HSC, and fault codes |
-| [CLI & MCP Server Reference](cli-and-mcp.md) | Full reference for `openplc` CLI commands, safety flags, and `openplc-mcp` agent tools |
+| [CLI & MCP Server Reference](cli-and-mcp.md) | Full reference for `ladder` CLI commands, safety flags, and `ladder-mcp` agent tools |
 | [Development & Testing](development-and-testing.md) | Repository layout, `pytest` suite, offline mock transport, and protocol probing workflow |
-| [PLC Reverse-Engineering Guide](reverse_engineer.md) | Step-by-step agent playbook for safely reverse-engineering any newly connected PLC and adding it to `openplc` |
+| [PLC Reverse-Engineering Guide](reverse_engineer.md) | Step-by-step agent playbook for safely reverse-engineering any newly connected PLC and adding it to `ladder` |
 
 ## Current Support Matrix
 
@@ -29,7 +29,6 @@ Welcome to the **openplc** documentation—a universal, OS-agnostic interface fo
 
 ## Roadmap
 
-1. **Expand CP1E UM instruction coverage:** Capture and verify additional ladder opcodes (`LD NOT`, `AND`, `OR`, `TIM`, `CNT`, `MOV`, comparison instructions, `WR`/`HR`/`DM` operands, and non-zero bit offsets `01..15`).
-2. **Program upload/download research:** Document FINS `03 07` (`PROGRAM AREA WRITE`), `03 08` (`PROGRAM AREA CLEAR`), and UM checksum computation (`w00`, `w01`) before implementing safe write/download workflows.
-3. **Additional Omron transports & models:** Add FINS/UDP and FINS/TCP transports (`CP1L-E`, `CJ2M`) and Host Link serial support.
-4. **Additional PLC vendors:** Add drivers under `src/openplc/drivers/` implementing `PlcDriver` (e.g., Modbus TCP/RTU, Mitsubishi FX/MELSEC, Siemens S7).
+1. **Expand instruction encoder/decoder coverage:** Add full mnemonic encoding for Omron CP1E UM instructions and additional FX3U applied/positioning instructions.
+2. **Additional transports & models:** Add FINS/UDP and FINS/TCP transports (`CP1L-E`, `CJ2M`), Host Link serial, and standard Modbus TCP/RTU.
+3. **Additional PLC vendors:** Add drivers under `src/ladder/drivers/` implementing `PlcDriver` (e.g., Mitsubishi MELSEC SLMP, Siemens S7, Allen-Bradley EtherNet/IP).

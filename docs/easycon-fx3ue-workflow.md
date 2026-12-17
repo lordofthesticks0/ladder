@@ -1,6 +1,6 @@
 # Easycon FX3UE End-to-End Workflow Guide
 
-This guide explains the complete, safe workflow for inspecting, backing up, editing, uploading, and restoring ladder programs on an **Easycon FX3UE** Ethernet PLC (`TCP 5556`) using `openplc` (CLI, Python API, or MCP).
+This guide explains the complete, safe workflow for inspecting, backing up, editing, uploading, and restoring ladder programs on an **Easycon FX3UE** Ethernet PLC (`TCP 5556`) using `ladder` (CLI, Python API, or MCP).
 
 ---
 
@@ -12,7 +12,7 @@ flowchart LR
     B --> C["3. Edit Mnemonics<br/>(dry-run compile check)"]
     C --> D["4. Upload to PLC<br/>(STOP -> E11 -> B -> RUN)"]
     D --> E["5. Verify Status & I/O<br/>(readback + live scan)"]
-    E -- "Issue / Rollback" --> F["6. Restore Backup<br/>(openplc easycon restore)"]
+    E -- "Issue / Rollback" --> F["6. Restore Backup<br/>(ladder easycon restore)"]
 ```
 
 > [!IMPORTANT]
@@ -24,14 +24,14 @@ flowchart LR
 
 ### Step 1 — Check Connectivity, Info, and Status (Read-Only)
 ```bash
-openplc easycon info --host 192.168.1.10
-openplc easycon status --host 192.168.1.10
-openplc easycon ladder --host 192.168.1.10 --limit 30
+ladder easycon info --host 192.168.1.10
+ladder easycon status --host 192.168.1.10
+ladder easycon ladder --host 192.168.1.10 --limit 30
 ```
 
 ### Step 2 — Save a Verified Binary Backup (Read-Only)
 ```bash
-openplc easycon backup captures/easycon_backup.bin --host 192.168.1.10
+ladder easycon backup captures/easycon_backup.bin --host 192.168.1.10
 ```
 This saves:
 - `captures/easycon_backup.bin` — exact compiled FX3U bytecode starting at `E01 0x805C` through `END` (`0x000F`).
@@ -47,15 +47,15 @@ END
 ```
 Run a **dry-run** first (no `--yes`, never touches the PLC):
 ```bash
-openplc easycon upload my_ladder.txt --host 192.168.1.10
+ladder easycon upload my_ladder.txt --host 192.168.1.10
 ```
 This compiles the mnemonics to 16-bit LE FX3U bytecode, round-trip verifies zero unknown tokens, and prints the step count, byte size, and SHA-256.
 
 ### Step 4 — Upload to the Live PLC (`--yes`)
 ```bash
-openplc easycon upload my_ladder.txt --host 192.168.1.10 --yes
+ladder easycon upload my_ladder.txt --host 192.168.1.10 --yes
 ```
-What `openplc` automatically does during upload:
+What `ladder` automatically does during upload:
 1. Switches CPU to `STOP` (`E7 2560` / `M8037 ON`).
 2. Unlocks program flash write mode (`E7 7660` / `M8118 ON`).
 3. Erases the 32,000-step program area (`F71805C1FD5C0FF`).
@@ -68,21 +68,21 @@ What `openplc` automatically does during upload:
 ### Step 5 — Test Live Data / Coils (Optional)
 ```bash
 # Read/write data registers (E00 / E10)
-openplc easycon read D 800 --count 2 --host 192.168.1.10
-openplc easycon write D 7999 1234 --host 192.168.1.10 --yes
+ladder easycon read D 800 --count 2 --host 192.168.1.10
+ladder easycon write D 7999 1234 --host 192.168.1.10 --yes
 
 # Force a coil ON/OFF (E7 / E8)
-openplc easycon force M1534 on --host 192.168.1.10 --yes
-openplc easycon force M1534 off --host 192.168.1.10 --yes
+ladder easycon force M1534 on --host 192.168.1.10 --yes
+ladder easycon force M1534 off --host 192.168.1.10 --yes
 
 # Manual Remote STOP / RUN
-openplc easycon stop --host 192.168.1.10 --yes
-openplc easycon run --host 192.168.1.10 --yes
+ladder easycon stop --host 192.168.1.10 --yes
+ladder easycon run --host 192.168.1.10 --yes
 ```
 
 ### Step 6 — Instant Rollback / Restore from Backup
 ```bash
-openplc easycon restore captures/easycon_backup.bin --host 192.168.1.10 --yes
+ladder easycon restore captures/easycon_backup.bin --host 192.168.1.10 --yes
 ```
 Restores the exact original `.bin` image, commits flash, resumes `RUN`, and verifies readback.
 
@@ -92,7 +92,7 @@ Restores the exact original `.bin` image, commits flash, resumes `RUN`, and veri
 
 ```mermaid
 sequenceDiagram
-    participant Host as openplc / GX Works2
+    participant Host as ladder / GX Works2
     participant PLC as Easycon FX3UE (TCP 5556)
 
     Host->>PLC: 0x05 (ENQ)
@@ -126,7 +126,7 @@ sequenceDiagram
 ### Python API
 ```python
 from pathlib import Path
-from openplc.drivers.easycon.fx3ue import EasyconFX3UEDriver
+from ladder.drivers.easycon.fx3ue import EasyconFX3UEDriver
 
 with EasyconFX3UEDriver(host="192.168.1.10", port=5556) as plc:
     # 1. Always back up first
@@ -146,7 +146,7 @@ with EasyconFX3UEDriver(host="192.168.1.10", port=5556) as plc:
     plc.restore_program(Path("captures/pre_edit_backup.bin"))
 ```
 
-### MCP Agent Tools (`openplc-mcp`)
+### MCP Agent Tools (`ladder-mcp`)
 Every mutating MCP tool refuses execution unless `confirm=True` is explicitly passed:
 1. `easycon_get_info` / `easycon_get_status` / `easycon_read_ladder` (read-only)
 2. `easycon_backup_program(path="captures/backup.bin")` (read-only on PLC)

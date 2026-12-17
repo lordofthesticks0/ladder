@@ -4,13 +4,13 @@ from __future__ import annotations
 
 import pytest
 
-from openplc.core.driver import PlcProtocolError
-from openplc.drivers.omron.fins import (
+from ladder.core.driver import PlcProtocolError
+from ladder.drivers.omron.fins import (
     FinsHeader,
     build_program_area_read,
     parse_program_area_read,
 )
-from openplc.drivers.omron.um import (
+from ladder.drivers.omron.um import (
     compute_cp1e_um_checksums,
     decode_cp1e_um,
     render_ladder_text,

@@ -5,10 +5,10 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-from openplc.core.driver import PlcTransport
-from openplc.core.host_usb import diagnose_usb_access_failure, scan_linux_sysfs_usb
-from openplc.drivers.omron.cp1e import OmronCP1EDriver
-from openplc.drivers.omron.usb_framing import OmronAbFraming
+from ladder.core.driver import PlcTransport
+from ladder.core.host_usb import diagnose_usb_access_failure, scan_linux_sysfs_usb
+from ladder.drivers.omron.cp1e import OmronCP1EDriver
+from ladder.drivers.omron.usb_framing import OmronAbFraming
 
 
 def test_scan_linux_sysfs_usb(tmp_path: Path) -> None:
@@ -33,7 +33,7 @@ def test_scan_linux_sysfs_usb(tmp_path: Path) -> None:
 
 
 def test_diagnose_usb_access_failure_cross_platform(monkeypatch) -> None:
-    monkeypatch.setattr("openplc.core.host_usb.query_host_usb_devices", lambda **kwargs: [])
+    monkeypatch.setattr("ladder.core.host_usb.query_host_usb_devices", lambda **kwargs: [])
 
     linux_msg = diagnose_usb_access_failure(0x0590, 0x005B, platform_name="linux")
     assert "udev" in linux_msg

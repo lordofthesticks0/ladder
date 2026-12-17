@@ -1,6 +1,6 @@
-"""Core abstractions, models, and registry for openplc."""
+"""Core abstractions, models, and registry for ladder."""
 
-from openplc.core.driver import (
+from ladder.core.driver import (
     PlcAccessDeniedError,
     PlcDriver,
     PlcDriverError,
@@ -8,7 +8,7 @@ from openplc.core.driver import (
     PlcTransport,
     PlcTransportError,
 )
-from openplc.core.models import (
+from ladder.core.models import (
     DiscoveredDevice,
     MemoryAddress,
     MemoryDataType,
@@ -22,7 +22,7 @@ from openplc.core.models import (
     UsbEndpointInfo,
     WriteResult,
 )
-from openplc.core.registry import DriverRegistry, registry
+from ladder.core.registry import DriverRegistry, registry
 
 __all__ = [
     "DiscoveredDevice",

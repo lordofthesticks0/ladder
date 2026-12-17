@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from openplc.core.driver import PlcProtocolError
+from ladder.core.driver import PlcProtocolError
 
 
 @dataclass(frozen=True)

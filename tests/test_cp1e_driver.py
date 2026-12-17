@@ -2,11 +2,11 @@
 
 import pytest
 
-from openplc.core.driver import PlcProtocolError, PlcTransport
-from openplc.core.models import PlcMode
-from openplc.drivers.omron.cp1e import OmronCP1EDriver
-from openplc.drivers.omron.fins import FinsHeader
-from openplc.drivers.omron.usb_framing import OmronToolbusFraming
+from ladder.core.driver import PlcProtocolError, PlcTransport
+from ladder.core.models import PlcMode
+from ladder.drivers.omron.cp1e import OmronCP1EDriver
+from ladder.drivers.omron.fins import FinsHeader
+from ladder.drivers.omron.usb_framing import OmronToolbusFraming
 
 
 class MockCp1eTransport(PlcTransport):

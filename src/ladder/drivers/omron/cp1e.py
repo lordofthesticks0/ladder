@@ -8,9 +8,9 @@ import time
 from datetime import datetime, timezone
 from pathlib import Path
 
-from openplc.core.driver import PlcDriver, PlcProtocolError, PlcTransport
-from openplc.core.host_usb import query_host_usb_devices
-from openplc.core.models import (
+from ladder.core.driver import PlcDriver, PlcProtocolError, PlcTransport
+from ladder.core.host_usb import query_host_usb_devices
+from ladder.core.models import (
     DiscoveredDevice,
     PlcInfo,
     PlcMode,
@@ -20,8 +20,8 @@ from openplc.core.models import (
     TransportType,
     WriteResult,
 )
-from openplc.core.registry import registry
-from openplc.drivers.omron.fins import (
+from ladder.core.registry import registry
+from ladder.drivers.omron.fins import (
     FinsHeader,
     build_controller_data_read,
     build_controller_status_read,
@@ -39,13 +39,13 @@ from openplc.drivers.omron.fins import (
     parse_fins_response,
     parse_program_area_read,
 )
-from openplc.drivers.omron.memory_map import validate_cp1e_address
-from openplc.drivers.omron.um import (
+from ladder.drivers.omron.memory_map import validate_cp1e_address
+from ladder.drivers.omron.um import (
     UmProgramInfo,
     decode_cp1e_um,
     verify_cp1e_um_checksums,
 )
-from openplc.drivers.omron.usb_framing import (
+from ladder.drivers.omron.usb_framing import (
     DEFAULT_PROBE_PROFILES,
     OmronToolbusFraming,
     UsbFraming,
@@ -53,7 +53,7 @@ from openplc.drivers.omron.usb_framing import (
     build_read_only_probe_plan,
     format_hex_dump,
 )
-from openplc.drivers.omron.usb_transport import (
+from ladder.drivers.omron.usb_transport import (
     OMRON_CP1E_PID,
     OMRON_VID,
     OmronUsbTransport,

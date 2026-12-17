@@ -2,8 +2,8 @@
 
 import pytest
 
-from openplc.core.driver import PlcProtocolError
-from openplc.drivers.omron.usb_framing import (
+from ladder.core.driver import PlcProtocolError
+from ladder.drivers.omron.usb_framing import (
     HostLinkFraming,
     OmronAbFraming,
     OmronToolbusFraming,

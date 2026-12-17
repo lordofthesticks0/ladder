@@ -2,8 +2,8 @@
 
 from __future__ import annotations
 
-from openplc.core.driver import PlcDriver
-from openplc.core.models import DiscoveredDevice
+from ladder.core.driver import PlcDriver
+from ladder.core.models import DiscoveredDevice
 
 
 class DriverRegistry:

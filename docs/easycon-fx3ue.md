@@ -22,8 +22,8 @@
 
 ## Live Baseline Readings Observed (`192.168.1.10`)
 
-- `uv run openplc easycon info --host 192.168.1.10`: `model="FX3UE"`, `firmware_version="3.19"`, `program_capacity_steps=32000`, `ip_address="192.168.1.10"`, `mac_address="E0:01:4C:01:98:20"`, `scan_time_ms={"current": 1.0, "min": 1.0, "max": 1.0}`
-- `uv run openplc easycon status --host 192.168.1.10`: `mode="run"`, `fatal_error=false`, `non_fatal_error=true`, `error_code=6399` (`M8063=ON`, `D8063=6399`, `D8418=911`)
-- `uv run openplc easycon read D 800 --count 1`: `2731` (`0x0AAB`, pH raw ADC -> `D840/D841` float `6.0126`)
-- `uv run openplc easycon read C32 235 --count 1`: live pulse count matching `D1100`
-- `uv run openplc easycon ladder --host 192.168.1.10`: `1238` steps (`2476` bytes, `287` instructions, `unknown=0`)
+- `uv run ladder easycon info --host 192.168.1.10`: `model="FX3UE"`, `firmware_version="3.19"`, `program_capacity_steps=32000`, `ip_address="192.168.1.10"`, `mac_address="E0:01:4C:01:98:20"`, `scan_time_ms={"current": 1.0, "min": 1.0, "max": 1.0}`
+- `uv run ladder easycon status --host 192.168.1.10`: `mode="run"`, `fatal_error=false`, `non_fatal_error=true`, `error_code=6399` (`M8063=ON`, `D8063=6399`, `D8418=911`)
+- `uv run ladder easycon read D 800 --count 1`: `2731` (`0x0AAB`, pH raw ADC -> `D840/D841` float `6.0126`)
+- `uv run ladder easycon read C32 235 --count 1`: live pulse count matching `D1100`
+- `uv run ladder easycon ladder --host 192.168.1.10`: `1238` steps (`2476` bytes, `287` instructions, `unknown=0`)

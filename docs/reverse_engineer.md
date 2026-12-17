@@ -1,6 +1,6 @@
 # Agent Guide: Reverse-Engineering a Connected PLC
 
-This playbook describes how any AI agent (or developer) can systematically and safely reverse-engineer an unknown industrial PLC once it is physically connected, and integrate it into `openplc`.
+This playbook describes how any AI agent (or developer) can systematically and safely reverse-engineer an unknown industrial PLC once it is physically connected, and integrate it into `ladder`.
 
 The workflow below is modeled directly on how the **Omron CP1E-E20SDR-A** USB/FINS/UM driver was reverse-engineered and verified in this repository (see [protocol-omron-usb-fins.md](protocol-omron-usb-fins.md) and [omron-cp1e-um-format.md](omron-cp1e-um-format.md)).
 
@@ -24,8 +24,8 @@ First, determine how the PLC is connected and whether the OS allows raw access t
 
 ### A. USB-Connected PLCs
 1. **Enumerate host USB devices** to find the Vendor ID (`VID`), Product ID (`PID`), manufacturer/product strings, and OS driver binding:
-   - Reuse helpers in [src/openplc/core/host_usb.py](../src/openplc/core/host_usb.py) (`query_host_usb_devices`, `diagnose_usb_access_failure`).
-   - On **Windows**, check PnP driver service and Memory Integrity (HVCI) via [src/openplc/core/pnp_windows.py](../src/openplc/core/pnp_windows.py). If the vendor driver blocks `libusb`, instruct the user to bind **WinUSB** via Zadig (keeps HVCI enabled; see [setup-and-drivers.md](setup-and-drivers.md)).
+   - Reuse helpers in [src/ladder/core/host_usb.py](../src/ladder/core/host_usb.py) (`query_host_usb_devices`, `diagnose_usb_access_failure`).
+   - On **Windows**, check PnP driver service and Memory Integrity (HVCI) via [src/ladder/core/pnp_windows.py](../src/ladder/core/pnp_windows.py). If the vendor driver blocks `libusb`, instruct the user to bind **WinUSB** via Zadig (keeps HVCI enabled; see [setup-and-drivers.md](setup-and-drivers.md)).
    - On **Linux**, check `lsusb -v` and `udev` permissions (`MODE="0660"`).
    - On **macOS**, check `ioreg` and `libusb` availability.
 2. **Inspect USB descriptors and endpoints** (using `pyusb` / `libusb`):
@@ -82,7 +82,7 @@ There are two complementary ways to uncover the wire format. Always prefer **Pas
 
 ### Approach B: Active Read-Only Probing (No Vendor IDE Available)
 1. Identify the most likely protocol family from the vendor and transport (e.g., Modbus RTU/TCP, FINS, Host Link, SLMP/MC, S7, CIP, vendor ASCII/binary).
-2. Build a **strictly read-only probe script** (under `tools/` or a driver module, modeled on `src/openplc/drivers/omron/usb_framing.py`) that sends only harmless identification or status commands across candidate wrappers:
+2. Build a **strictly read-only probe script** (under `tools/` or a driver module, modeled on `src/ladder/drivers/omron/usb_framing.py`) that sends only harmless identification or status commands across candidate wrappers:
    - Raw protocol frame
    - Length-prefixed frames (1B, 2B BE/LE, 4B BE/LE)
    - Magic-byte + length + checksum variants (`sum8`, `sum16` BE/LE, XOR/FCS, CRC-16 Modbus/CCITT)
@@ -117,7 +117,7 @@ Once a reliable read-only round trip works:
 
 ## Phase 5: Reverse-Engineering Program / Ladder Memory & Upload (Core Requirement)
 
-Reading, decoding, backing up, and uploading ladder/user programs is a **core feature** of `openplc`. Every target PLC driver **must** complete this phase unless the hardware/firmware genuinely does not expose program memory over the available interface (in which case, document that hardware limitation explicitly in `docs/`).
+Reading, decoding, backing up, and uploading ladder/user programs is a **core feature** of `ladder`. Every target PLC driver **must** complete this phase unless the hardware/firmware genuinely does not expose program memory over the available interface (in which case, document that hardware limitation explicitly in `docs/`).
 
 1. **Read the full program area in chunks (read-only):**
    - Loop from `offset = 0` with a safe chunk size (e.g., `128` or `256` bytes) until the end-of-program marker or final chunk flag is reached.
@@ -143,25 +143,25 @@ Reading, decoding, backing up, and uploading ladder/user programs is a **core fe
 
 ---
 
-## Phase 6: Integrating the New PLC into `openplc`
+## Phase 6: Integrating the New PLC into `ladder`
 
 Once the protocol is verified on hardware, turn your findings into a clean, tested driver:
 
-1. **Create a driver package** under `src/openplc/drivers/<vendor>/`:
+1. **Create a driver package** under `src/ladder/drivers/<vendor>/`:
    - `transport.py` — Implement `PlcTransport` (USB, serial, TCP, or UDP) with clean open/close/exchange and timeout handling.
    - `protocol.py` (or `framing.py` + codec) — Pure-Python frame encoders, decoders, checksums, and error-code tables (zero hardware/OS dependencies).
    - `memory_map.py` — Valid memory areas, address bounds, and validation helpers.
    - `um.py` (or `program.py`) — Program/ladder bytecode container parser, decoder, checksum calculator, and encoder for ladder uploads.
    - `<model>.py` — Implement `PlcDriver` (`name`, `vendor`, `supported_models`, `discover`, `connect`, `disconnect`, `get_info`, `get_status`, `read_memory`, `write_memory`, `read_bit`, `write_bit`, `raw_exchange`) plus ladder read/backup/upload methods, and decorate it with `@registry.register`.
 2. **Register the driver:**
-   - Import the new vendor package in [src/openplc/drivers/\_\_init\_\_.py](../src/openplc/drivers/__init__.py) so `openplc discover` and `discover_plcs` automatically include it.
+   - Import the new vendor package in [src/ladder/drivers/\_\_init\_\_.py](../src/ladder/drivers/__init__.py) so `ladder discover` and `discover_plcs` automatically include it.
 3. **Add offline unit tests** under `tests/`:
    - Add real-capture hex regression vectors (TX/RX pairs from your `captures/` logs) to test framing, checksums, and response parsing.
    - Implement an in-memory mock `PlcTransport` (see [tests/test_cp1e_driver.py](../tests/test_cp1e_driver.py)) to test the full driver offline.
    - Run `uv run pytest -v` and ensure all tests pass without hardware attached.
 4. **Expose CLI & MCP interfaces:**
-   - Add CLI subcommands in [src/openplc/cli.py](../src/openplc/cli.py) (dry-run by default on writes; require `--yes` for live writes).
-   - Add MCP tools in [src/openplc/mcp_server.py](../src/openplc/mcp_server.py) (require `confirm=True` for any mutating operation).
+   - Add CLI subcommands in [src/ladder/cli.py](../src/ladder/cli.py) (dry-run by default on writes; require `--yes` for live writes).
+   - Add MCP tools in [src/ladder/mcp_server.py](../src/ladder/mcp_server.py) (require `confirm=True` for any mutating operation).
 5. **Document your findings:**
    - Add a protocol reference (`docs/protocol-<vendor>-<transport>.md`) and hardware profile (`docs/<vendor>-<model>.md`) with real verified hex traces, hardware quirks, and a "Verified vs. Open Questions" table.
    - Update the support matrix in [docs/README.md](README.md).

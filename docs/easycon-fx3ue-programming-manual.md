@@ -1,6 +1,6 @@
 # Easycon FX3UE Programming & Logic Reference (Manual V2.8)
 
-Structured engineering reference distilled from the official **Easycon FX3UE Series PLC Manual (Edition V2.8)** for writing, reviewing, and safely editing ladder programs on this PLC via `openplc` or GX Works2.
+Structured engineering reference distilled from the official **Easycon FX3UE Series PLC Manual (Edition V2.8)** for writing, reviewing, and safely editing ladder programs on this PLC via `ladder` or GX Works2.
 
 ---
 

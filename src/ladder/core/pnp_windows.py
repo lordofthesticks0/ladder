@@ -159,6 +159,6 @@ def diagnose_omron_pnp_device(dev: WindowsPnpDevice) -> tuple[bool, str, list[st
 
     summary = f"Bound to Windows driver '{dev.service or 'unknown'}' (not libusb/WinUSB)."
     notes.append(
-        "Direct Python USB access via libusb requires WinUSB or libusbK; bind WinUSB via Zadig to use openplc directly."
+        "Direct Python USB access via libusb requires WinUSB or libusbK; bind WinUSB via Zadig to use ladder directly."
     )
     return False, summary, notes

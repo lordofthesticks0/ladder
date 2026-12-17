@@ -2,9 +2,9 @@
 
 import pytest
 
-from openplc.core.driver import PlcProtocolError
-from openplc.core.models import PlcMode
-from openplc.drivers.omron.fins import (
+from ladder.core.driver import PlcProtocolError
+from ladder.core.models import PlcMode
+from ladder.drivers.omron.fins import (
     FinsHeader,
     build_controller_data_read,
     build_controller_status_read,
@@ -20,7 +20,7 @@ from openplc.drivers.omron.fins import (
     parse_controller_status_read,
     parse_fins_response,
 )
-from openplc.drivers.omron.memory_map import validate_cp1e_address
+from ladder.drivers.omron.memory_map import validate_cp1e_address
 
 
 def test_fins_header_roundtrip() -> None:

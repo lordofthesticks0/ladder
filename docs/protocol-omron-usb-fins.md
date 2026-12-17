@@ -36,7 +36,7 @@ When communicating over Bulk IN (`0x82`) via WinUSB:
 
 ## 2. Verified USB Framing (`OmronToolbusFraming`)
 
-Live read-only probing (`openplc omron probe`) established that the CP1E-E20SDR-A ignores 4-byte `AB 00 <len16>` headers, checksumless `AB <len8>` frames, raw FINS, and ASCII Host Link on USB bulk pipes. It responds immediately to **Omron Toolbus 3-byte header + sum16** framing:
+Live read-only probing (`ladder omron probe`) established that the CP1E-E20SDR-A ignores 4-byte `AB 00 <len16>` headers, checksumless `AB <len8>` frames, raw FINS, and ASCII Host Link on USB bulk pipes. It responds immediately to **Omron Toolbus 3-byte header + sum16** framing:
 
 ```text
 +------+-----------+-----------+---------------------+--------------+--------------+
@@ -68,7 +68,7 @@ Live read-only probing (`openplc omron probe`) established that the CP1E-E20SDR-
 | `8` | `SA2` | `0x00` | Source Unit Address |
 | `9` | `SID` | `0x01..0xFF` | Service ID (incremented per request and echoed in response) |
 
-### Command Set Implemented (`src/openplc/drivers/omron/fins.py`)
+### Command Set Implemented (`src/ladder/drivers/omron/fins.py`)
 
 | MRC | SRC | Command | Payload Summary |
 | :--- | :--- | :--- | :--- |

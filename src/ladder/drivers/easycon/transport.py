@@ -5,7 +5,7 @@ from __future__ import annotations
 import socket
 import time
 
-from openplc.core.driver import PlcTransport, PlcTransportError
+from ladder.core.driver import PlcTransport, PlcTransportError
 
 DEFAULT_EASYCON_HOST = "192.168.1.10"
 DEFAULT_EASYCON_PORT = 5556

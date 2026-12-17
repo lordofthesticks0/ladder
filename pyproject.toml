@@ -3,9 +3,9 @@ requires = ["hatchling"]
 build-backend = "hatchling.build"
 
 [project]
-name = "openplc"
+name = "ladder"
 version = "0.1.0"
-description = "Universal PLC interface for humans and AI agents, starting with Omron CP1E over USB/FINS."
+description = "Universal, OS-agnostic PLC interface (CLI, Python API, and MCP server) for humans and AI agents."
 readme = "README.md"
 requires-python = ">=3.11"
 dependencies = [
@@ -23,11 +23,11 @@ dev = [
 ]
 
 [project.scripts]
-openplc = "openplc.cli:app"
-openplc-mcp = "openplc.mcp_server:main"
+ladder = "ladder.cli:app"
+ladder-mcp = "ladder.mcp_server:main"
 
 [tool.hatch.build.targets.wheel]
-packages = ["src/openplc"]
+packages = ["src/ladder"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

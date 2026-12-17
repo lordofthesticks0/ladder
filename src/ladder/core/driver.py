@@ -5,7 +5,7 @@ from __future__ import annotations
 from abc import ABC, abstractmethod
 from types import TracebackType
 
-from openplc.core.models import (
+from ladder.core.models import (
     DiscoveredDevice,
     PlcInfo,
     PlcStatus,
@@ -15,7 +15,7 @@ from openplc.core.models import (
 
 
 class PlcDriverError(Exception):
-    """Base exception for all openplc driver errors."""
+    """Base exception for all ladder driver errors."""
 
 
 class PlcTransportError(PlcDriverError):

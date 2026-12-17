@@ -4,8 +4,8 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from openplc.core.driver import PlcProtocolError
-from openplc.drivers.omron.fins import (
+from ladder.core.driver import PlcProtocolError
+from ladder.drivers.omron.fins import (
     FinsHeader,
     build_controller_data_read,
     build_controller_status_read,

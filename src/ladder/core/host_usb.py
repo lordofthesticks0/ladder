@@ -10,7 +10,7 @@ from pathlib import Path
 
 from pydantic import BaseModel, Field
 
-from openplc.core.pnp_windows import diagnose_omron_pnp_device, query_omron_pnp_devices
+from ladder.core.pnp_windows import diagnose_omron_pnp_device, query_omron_pnp_devices
 
 
 class HostUsbDevice(BaseModel):

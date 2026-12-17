@@ -5,8 +5,8 @@ from __future__ import annotations
 import struct
 from typing import Any
 
-from openplc.core.driver import PlcProtocolError
-from openplc.core.models import PlcInfo, PlcMode, PlcStatus, TransportType
+from ladder.core.driver import PlcProtocolError
+from ladder.core.models import PlcInfo, PlcMode, PlcStatus, TransportType
 
 FX_REQ_STX = 0x82
 FX_RESP_STX = 0x02

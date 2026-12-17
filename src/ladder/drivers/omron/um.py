@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from pydantic import BaseModel, Field
 
-from openplc.core.driver import PlcProtocolError
+from ladder.core.driver import PlcProtocolError
 
 
 class UmInstruction(BaseModel):

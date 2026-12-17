@@ -5,8 +5,8 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass
 
-from openplc.core.driver import PlcProtocolError
-from openplc.core.models import MemoryDataType
+from ladder.core.driver import PlcProtocolError
+from ladder.core.models import MemoryDataType
 
 
 @dataclass(frozen=True)

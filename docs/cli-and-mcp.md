@@ -1,39 +1,39 @@
 # CLI & MCP Server Reference
 
-`openplc` provides both a Typer CLI (`openplc`) for terminal workflows and a stdio MCP server (`openplc-mcp`) for AI agents.
+`ladder` provides both a Typer CLI (`ladder`) for terminal workflows and a stdio MCP server (`ladder-mcp`) for AI agents.
 
 ---
 
-## 1. CLI Reference (`openplc`)
+## 1. CLI Reference (`ladder`)
 
 ### Global Discovery
 
 ```bash
-uv run openplc discover [--json]
+uv run ladder discover [--json]
 ```
 
 Runs `DriverRegistry.discover_all()`. Attempts `libusb` enumeration first and enriches/falls back with OS-specific host diagnostics (Windows PnP + HVCI, Linux `/sys/bus/usb/devices` + `udev`, macOS `ioreg`).
 
-### Omron Subcommands (`openplc omron ...`)
+### Omron Subcommands (`ladder omron ...`)
 
 | Command | Description | Options |
 | :--- | :--- | :--- |
-| `openplc omron inspect` | Inspect USB descriptors, endpoints, and `libusb` readiness | `--vid`, `--pid`, `--json` |
-| `openplc omron probe` | Run read-only FINS/Toolbus/Host-Link framing probes and save JSON trace to `captures/` | `--captures-dir`, `--timeout` (default `300` ms), `--stop-on-reply/--no-stop-on-reply` |
-| `openplc omron info` | Read CPU model & firmware version (`FINS 05 01`) | — |
-| `openplc omron status` | Read CPU mode (`run`/`monitor`/`program`) & fault flags (`FINS 06 01`) | — |
-| `openplc omron ladder` | Read & decode User Memory ladder program (`FINS 03 06`) | `--json`, `--raw` (prints 32-bit UM table) |
-| `openplc omron backup <PATH>` | Back up User Memory (`.bin` + `.json` SHA-256 sidecar) | — |
-| `openplc omron restore <PATH>` | Restore a backed-up UM `.bin` to the PLC with readback verification | `--monitor`, `--yes` (required for live write) |
-| `openplc omron stop` | Switch PLC CPU to `PROGRAM` mode (`FINS 04 02`) | `--yes` (required) |
-| `openplc omron run` | Switch PLC CPU to `RUN` or `MONITOR` mode (`FINS 04 01`) | `--monitor`, `--yes` (required) |
-| `openplc omron read <AREA> <ADDR>` | Read 16-bit words from `CIO`, `DM`, `WR`, `HR`, `AR`, `TIM`, `CNT` | `--count / -c` (default `1`) |
-| `openplc omron write <AREA> <ADDR> <VALS...>` | Write 16-bit words (decimal or `0x` hex) | `--yes` (required to execute live; otherwise dry-run only) |
+| `ladder omron inspect` | Inspect USB descriptors, endpoints, and `libusb` readiness | `--vid`, `--pid`, `--json` |
+| `ladder omron probe` | Run read-only FINS/Toolbus/Host-Link framing probes and save JSON trace to `captures/` | `--captures-dir`, `--timeout` (default `300` ms), `--stop-on-reply/--no-stop-on-reply` |
+| `ladder omron info` | Read CPU model & firmware version (`FINS 05 01`) | — |
+| `ladder omron status` | Read CPU mode (`run`/`monitor`/`program`) & fault flags (`FINS 06 01`) | — |
+| `ladder omron ladder` | Read & decode User Memory ladder program (`FINS 03 06`) | `--json`, `--raw` (prints 32-bit UM table) |
+| `ladder omron backup <PATH>` | Back up User Memory (`.bin` + `.json` SHA-256 sidecar) | — |
+| `ladder omron restore <PATH>` | Restore a backed-up UM `.bin` to the PLC with readback verification | `--monitor`, `--yes` (required for live write) |
+| `ladder omron stop` | Switch PLC CPU to `PROGRAM` mode (`FINS 04 02`) | `--yes` (required) |
+| `ladder omron run` | Switch PLC CPU to `RUN` or `MONITOR` mode (`FINS 04 01`) | `--monitor`, `--yes` (required) |
+| `ladder omron read <AREA> <ADDR>` | Read 16-bit words from `CIO`, `DM`, `WR`, `HR`, `AR`, `TIM`, `CNT` | `--count / -c` (default `1`) |
+| `ladder omron write <AREA> <ADDR> <VALS...>` | Write 16-bit words (decimal or `0x` hex) | `--yes` (required to execute live; otherwise dry-run only) |
 
 #### Example Live Outputs
 
 ```bash
-uv run openplc omron ladder --raw
+uv run ladder omron ladder --raw
 ```
 
 ```text
@@ -49,28 +49,28 @@ Mnemonics:
   002: END(001)
 ```
 
-### Easycon FX3UE Subcommands (`openplc easycon ...`)
+### Easycon FX3UE Subcommands (`ladder easycon ...`)
 
 | Command | Description | Options |
 | :--- | :--- | :--- |
-| `openplc easycon probe` | Run read-only TCP `5556` probes and save JSON trace to `captures/` | `--host`, `--port`, `--captures-dir`, `--timeout` |
-| `openplc easycon info` | Read CPU model, firmware, RTC, IP, MAC, and scan time (`E00 0x8000`) | `--host`, `--port` |
-| `openplc easycon status` | Read CPU mode (`run`/`program`) and fault flags (`M8000..`, `D8061..`) | `--host`, `--port` |
-| `openplc easycon read <AREA> <ADDR>` | Read registers or bit-packed words (`D`, `SD`, `T`, `C`, `C32`, `M`, `SM`, `X`, `Y`, `S`, `CC`) | `--count / -c`, `--host`, `--port` |
-| `openplc easycon write <AREA> <ADDR> <VALS...>` | Write registers via `E10` (dry-run unless `--yes` is passed) | `--yes`, `--host`, `--port` |
-| `openplc easycon ladder` | Read & decode compiled FX3U ladder (`E01 0x805C`) | `--json`, `--raw`, `--limit`, `--host`, `--port` |
-| `openplc easycon backup <PATH>` | Back up compiled ladder (`.bin` + `.json` sidecar) read-only | `--host`, `--port` |
-| `openplc easycon stop` | Switch Easycon CPU to `STOP` mode (`E7 2560` / `M8037 ON`) | `--yes` (required), `--host`, `--port` |
-| `openplc easycon run` | Switch Easycon CPU to `RUN` mode (`M8037 OFF` + `M8035/M8036 ON`) | `--yes` (required), `--host`, `--port` |
-| `openplc easycon force <DEV> <STATE>` | Force a single FX3U bit ON (`E7`) or OFF (`E8`) | `--yes` (dry-run otherwise), `--host`, `--port` |
-| `openplc easycon restore <PATH>` | Restore a backed-up `.bin` ladder image via `E11` + `B` commit | `--yes` (required), `--no-run`, `--host`, `--port` |
-| `openplc easycon upload <PATH>` | Compile a mnemonic ladder text file and upload via `E11` + `B` commit | `--yes` (dry-run otherwise), `--no-run`, `--host`, `--port` |
+| `ladder easycon probe` | Run read-only TCP `5556` probes and save JSON trace to `captures/` | `--host`, `--port`, `--captures-dir`, `--timeout` |
+| `ladder easycon info` | Read CPU model, firmware, RTC, IP, MAC, and scan time (`E00 0x8000`) | `--host`, `--port` |
+| `ladder easycon status` | Read CPU mode (`run`/`program`) and fault flags (`M8000..`, `D8061..`) | `--host`, `--port` |
+| `ladder easycon read <AREA> <ADDR>` | Read registers or bit-packed words (`D`, `SD`, `T`, `C`, `C32`, `M`, `SM`, `X`, `Y`, `S`, `CC`) | `--count / -c`, `--host`, `--port` |
+| `ladder easycon write <AREA> <ADDR> <VALS...>` | Write registers via `E10` (dry-run unless `--yes` is passed) | `--yes`, `--host`, `--port` |
+| `ladder easycon ladder` | Read & decode compiled FX3U ladder (`E01 0x805C`) | `--json`, `--raw`, `--limit`, `--host`, `--port` |
+| `ladder easycon backup <PATH>` | Back up compiled ladder (`.bin` + `.json` sidecar) read-only | `--host`, `--port` |
+| `ladder easycon stop` | Switch Easycon CPU to `STOP` mode (`E7 2560` / `M8037 ON`) | `--yes` (required), `--host`, `--port` |
+| `ladder easycon run` | Switch Easycon CPU to `RUN` mode (`M8037 OFF` + `M8035/M8036 ON`) | `--yes` (required), `--host`, `--port` |
+| `ladder easycon force <DEV> <STATE>` | Force a single FX3U bit ON (`E7`) or OFF (`E8`) | `--yes` (dry-run otherwise), `--host`, `--port` |
+| `ladder easycon restore <PATH>` | Restore a backed-up `.bin` ladder image via `E11` + `B` commit | `--yes` (required), `--no-run`, `--host`, `--port` |
+| `ladder easycon upload <PATH>` | Compile a mnemonic ladder text file and upload via `E11` + `B` commit | `--yes` (dry-run otherwise), `--no-run`, `--host`, `--port` |
 
 ---
 
-## 2. MCP Server Reference (`openplc-mcp`)
+## 2. MCP Server Reference (`ladder-mcp`)
 
-The MCP server (`src/openplc/mcp_server.py`) uses `mcp.server.mcpserver.MCPServer` over stdio transport.
+The MCP server (`src/ladder/mcp_server.py`) uses `mcp.server.mcpserver.MCPServer` over stdio transport.
 
 ### Registered Tools
 
@@ -106,9 +106,9 @@ The MCP server (`src/openplc/mcp_server.py`) uses `mcp.server.mcpserver.MCPServe
 ```json
 {
   "mcpServers": {
-    "openplc": {
+    "ladder": {
       "command": "uv",
-      "args": ["run", "--directory", "C:/Users/fachr/Projects/openplc", "openplc-mcp"]
+      "args": ["run", "--directory", "/path/to/ladder", "ladder-mcp"]
     }
   }
 }

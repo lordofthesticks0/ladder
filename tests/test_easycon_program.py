@@ -2,7 +2,7 @@
 
 from pathlib import Path
 
-from openplc.drivers.easycon.program import decode_fx3u_parameters, decode_fx3u_program
+from ladder.drivers.easycon.program import decode_fx3u_parameters, decode_fx3u_program
 
 
 def test_decode_parameter_block_live_capture() -> None:
@@ -112,7 +112,7 @@ def test_decode_pulse_applied_instruction() -> None:
 
 
 def test_encode_fx3u_program_round_trip() -> None:
-    from openplc.drivers.easycon.program import encode_fx3u_program
+    from ladder.drivers.easycon.program import encode_fx3u_program
 
     lines = [
         "# Live-verified minimal test rung + applied instructions",

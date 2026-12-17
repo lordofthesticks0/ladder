@@ -1,4 +1,4 @@
-"""Typer CLI for openplc discovery, Omron USB inspection, probing, and PLC I/O."""
+"""Typer CLI for ladder discovery, Omron USB inspection, probing, and PLC I/O."""
 
 from __future__ import annotations
 
@@ -9,17 +9,17 @@ import typer
 from rich.console import Console
 from rich.table import Table
 
-import openplc.drivers  # noqa: F401 - ensures built-in drivers register
-from openplc.core.driver import PlcDriverError
-from openplc.core.models import PlcMode
-from openplc.core.registry import registry
-from openplc.drivers.easycon.fx3ue import EasyconFX3UEDriver
-from openplc.drivers.easycon.transport import DEFAULT_EASYCON_HOST, DEFAULT_EASYCON_PORT
-from openplc.drivers.omron.cp1e import OmronCP1EDriver
-from openplc.drivers.omron.usb_transport import OMRON_CP1E_PID, OMRON_VID, inspect_usb_device
+import ladder.drivers  # noqa: F401 - ensures built-in drivers register
+from ladder.core.driver import PlcDriverError
+from ladder.core.models import PlcMode
+from ladder.core.registry import registry
+from ladder.drivers.easycon.fx3ue import EasyconFX3UEDriver
+from ladder.drivers.easycon.transport import DEFAULT_EASYCON_HOST, DEFAULT_EASYCON_PORT
+from ladder.drivers.omron.cp1e import OmronCP1EDriver
+from ladder.drivers.omron.usb_transport import OMRON_CP1E_PID, OMRON_VID, inspect_usb_device
 
 app = typer.Typer(
-    name="openplc",
+    name="ladder",
     help="Universal PLC interface for humans and AI agents.",
     no_args_is_help=True,
 )

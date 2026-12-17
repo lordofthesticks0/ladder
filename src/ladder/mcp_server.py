@@ -7,16 +7,16 @@ from typing import Any
 
 from mcp.server.mcpserver import MCPServer
 
-import openplc.drivers  # noqa: F401 - ensures built-in drivers register
-from openplc.core.driver import PlcDriverError
-from openplc.core.models import PlcMode
-from openplc.core.registry import registry
-from openplc.drivers.easycon.fx3ue import EasyconFX3UEDriver
-from openplc.drivers.easycon.transport import DEFAULT_EASYCON_HOST, DEFAULT_EASYCON_PORT
-from openplc.drivers.omron.cp1e import OmronCP1EDriver
-from openplc.drivers.omron.usb_transport import OMRON_CP1E_PID, OMRON_VID, inspect_usb_device
+import ladder.drivers  # noqa: F401 - ensures built-in drivers register
+from ladder.core.driver import PlcDriverError
+from ladder.core.models import PlcMode
+from ladder.core.registry import registry
+from ladder.drivers.easycon.fx3ue import EasyconFX3UEDriver
+from ladder.drivers.easycon.transport import DEFAULT_EASYCON_HOST, DEFAULT_EASYCON_PORT
+from ladder.drivers.omron.cp1e import OmronCP1EDriver
+from ladder.drivers.omron.usb_transport import OMRON_CP1E_PID, OMRON_VID, inspect_usb_device
 
-mcp = MCPServer("openplc")
+mcp = MCPServer("ladder")
 
 
 @mcp.tool()
@@ -317,7 +317,7 @@ def easycon_upload_ladder(
 
 
 def main() -> None:
-    """Run the openplc MCP stdio server."""
+    """Run the ladder MCP stdio server."""
     mcp.run()
 
 
