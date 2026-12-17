@@ -6,10 +6,11 @@
 
 ## 1. CLI Reference (`ladder`)
 
-### Global Discovery
+### Global Discovery & Localhost UI
 
 ```bash
 uv run ladder discover [--json]
+uv run ladder ui [--host 127.0.0.1] [--port 8765] [--no-browser]
 ```
 
 Runs `DriverRegistry.discover_all()`. Attempts `libusb` enumeration first and enriches/falls back with OS-specific host diagnostics (Windows PnP + HVCI, Linux `/sys/bus/usb/devices` + `udev`, macOS `ioreg`).
@@ -66,6 +67,18 @@ Mnemonics:
 | `ladder easycon restore <PATH>` | Restore a backed-up `.bin` ladder image via `E11` + `B` commit | `--yes` (required), `--no-run`, `--host`, `--port` |
 | `ladder easycon upload <PATH>` | Compile a mnemonic ladder text file and upload via `E11` + `B` commit | `--yes` (dry-run otherwise), `--no-run`, `--host`, `--port` |
 
+### OpenPLC / Modbus Subcommands (`ladder openplc ...`)
+
+| Command | Description | Options |
+| :--- | :--- | :--- |
+| `ladder openplc info` | Connect and report Modbus TCP/RTU target metadata | `--transport tcp\|rtu`, `--host`, `--port`, `--serial-port`, `--baudrate`, `--unit-id` |
+| `ladder openplc status` | Read-only probe to verify Modbus target responsiveness | `--transport`, `--host`, `--port`, `--serial-port`, `--baudrate`, `--unit-id` |
+| `ladder openplc read <AREA> <ADDR>` | Read `COIL`, `QX`, `DI`, `IX`, `IR`, `IW`, `QW`, `MW`, `MD`, `HR` | `--count / -c`, `--transport`, `--host`, `--port`, `--serial-port`, `--baudrate`, `--unit-id` |
+| `ladder openplc write <AREA> <ADDR> <VALS...>` | Write writable registers/coils (dry-run unless `--yes`) | `--yes`, `--transport`, `--host`, `--port`, `--serial-port`, `--baudrate`, `--unit-id` |
+| `ladder openplc read-bit <AREA> <WORD> <BIT>` | Read single boolean bit | `--transport`, `--host`, `--port`, `--serial-port`, `--baudrate`, `--unit-id` |
+| `ladder openplc write-bit <AREA> <WORD> <BIT> <STATE>` | Write single boolean bit (`1/0`, `on/off`, dry-run unless `--yes`) | `--yes`, `--transport`, `--host`, `--port`, `--serial-port`, `--baudrate`, `--unit-id` |
+| `ladder openplc export-st <LADDER_JSON>` | Compile `.ladder.json` into OpenPLC IEC 61131-3 `.st` | `--out / -o` |
+
 ---
 
 ## 2. MCP Server Reference (`ladder-mcp`)
@@ -100,6 +113,12 @@ The MCP server (`src/ladder/mcp_server.py`) uses `mcp.server.mcpserver.MCPServer
 | `easycon_run` | `host`, `port`, `confirm: bool = False` | **Yes** | Refuses unless `confirm=True` |
 | `easycon_restore_program` | `path`, `resume_run=True`, `host`, `port`, `confirm: bool = False` | **Yes** | Refuses unless `confirm=True`; verifies status & readback |
 | `easycon_upload_ladder` | `instructions`, `resume_run=True`, `host`, `port`, `confirm: bool = False` | **Yes** | Refuses unless `confirm=True`; encodes & verifies readback |
+| `openplc_get_info` | `transport_mode="tcp"`, `host`, `port`, `serial_port`, `baudrate`, `unit_id` | No | Read-only |
+| `openplc_read_memory` | `area`, `address`, `count=1`, `transport_mode`, `host`, `port`, `serial_port`, `baudrate`, `unit_id` | No | Read-only |
+| `openplc_write_memory` | `area`, `address`, `values`, `transport_mode`, `host`, `port`, `serial_port`, `baudrate`, `unit_id`, `confirm=False` | **Yes** | Refuses unless `confirm=True`; rejects read-only `IX`/`DI`/`IW`/`IR` |
+| `openplc_read_bit` | `area`, `word`, `bit`, `transport_mode`, `host`, `port`, `serial_port`, `baudrate`, `unit_id` | No | Read-only |
+| `openplc_write_bit` | `area`, `word`, `bit`, `value`, `transport_mode`, `host`, `port`, `serial_port`, `baudrate`, `unit_id`, `confirm=False` | **Yes** | Refuses unless `confirm=True`; rejects read-only areas |
+| `openplc_compile_ladder_st` | `program: dict` (`LadderProgram` JSON) | No | Pure compile to IEC 61131-3 ST |
 
 ### Example MCP Client Configuration
 

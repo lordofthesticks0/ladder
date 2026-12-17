@@ -6,7 +6,8 @@ Welcome to the **ladder** documentation—a universal, OS-agnostic interface for
 
 | Document | Description |
 | :--- | :--- |
-| [Architecture](architecture.md) | Layered system design (`core`, `drivers`, `cli`, `mcp_server`) and guide for adding new PLC drivers |
+| [Architecture](architecture.md) | Layered system design (`core`, `drivers`, `web`, `cli`, `mcp_server`) and guide for adding new PLC drivers |
+| [OpenPLC / Modbus TCP & RTU](openplc-modbus.md) | Hardware-agnostic Modbus TCP/RTU driver, OpenPLC `%QX`/`%IX`/`%MW` mapping, and ST export |
 | [Setup & USB Drivers](setup-and-drivers.md) | Python/`uv` setup and OS-specific USB access for Windows (`WinUSB` + HVCI), Linux (`udev`), and macOS (`libusb`) |
 | [Omron USB & FINS Protocol](protocol-omron-usb-fins.md) | Verified USB descriptors, ZLP handling, Toolbus `0xAB` framing, FINS commands, and live hex traces |
 | [Omron CP1E UM & Ladder Format](omron-cp1e-um-format.md) | FINS `03 06` User Memory (UM) dump structure, compiled 32-bit instruction layout, and CIO bit decoding |
@@ -25,8 +26,9 @@ Welcome to the **ladder** documentation—a universal, OS-agnostic interface for
 
 | Vendor | Family / Model | Transport | Discovery | Info / Status | Memory R/W | Ladder UM Read | Status |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
-| **Omron** | `CP1E-E20SDR-A` (`CP1E`) | USB (`0590:005B`, Toolbus `0xAB` + FINS) | Yes | Yes (`05 01` / `06 01`) | Yes (`01 01` / `01 02`) | Read & basic decode (`03 06`) | **Live-verified** |
+| **Omron** | `CP1E-E20SDR-A` (`CP1E`) | USB (`0590:005B`, Toolbus `0xAB` + FINS) | Yes | Yes (`05 01` / `06 01`) | Yes (`01 01` / `01 02`) | Read, backup & in-place UM write (`03 06` / `03 07`) | **Live-verified** |
 | **Easycon** | `FX3UE` (`FX3U`) | Ethernet TCP `5556` (`0x82` FX `E00`/`E01`/`E10`/`E11`/`E7`/`E8`) | Yes (ARP + ENQ) | Yes (`D8000..` / `M8000..`) | Yes (`E00` / `E10` / `E7`/`E8`) | Read, decode, encode & live upload/restore (`E01`/`E11`) | **Live-verified (Full R/W + Ladder Upload)** |
+| **OpenPLC / Modbus** | OpenPLC Runtime & generic Modbus slaves | Modbus TCP (`:502`) & RTU (Serial) | Yes (Serial + env hosts) | Yes (probe) | Yes (`COIL`, `QX`, `DI`, `IX`, `IR`, `IW`, `QW`, `MW`, `MD`, `HR`) | Visual LD IR + IEC 61131-3 ST export | **Verified (TCP loopback + mock)** |
 
 ## Roadmap
 
