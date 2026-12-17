@@ -307,16 +307,21 @@ MOV K20 D8429                      # [Step  927] Salin nilai 16-bit K20 -> D8429
 MOV K300 D8431                     # [Step  932] Salin nilai 16-bit K300 -> D8431
 RST M8430                          # [Step  937] Reset (OFF / nolkan) M8430
 
-LDP M8013                          # [Step  939] Mulai cabang: saat sisi naik (rising edge) Clock Pulse 1 detik
-SET M30                            # [Step  941] Kunci (latch ON) M30
-LD M30                             # [Step  942] Mulai cabang: jika M30 ON
-SET M8410                          # [Step  943] Kunci (latch ON) M8410
-ADPRW K1 H0003 H0000 K4 D950       # [Step  945] Modbus RTU Slave K1 Func H0003 Reg H0000 Len K4 -> Raw Modbus EC/TDS
-SUB D950 K125 D960                 # [Step  956] Kurang integer: Raw Modbus EC/TDS - K125 -> Nilai TDS (ppm)
-LD M30                             # [Step  963] Mulai cabang: jika M30 ON
-AND M8029                          # [Step  964] Seri AND: Instruction Execution Complete harus ON
-RST M8410                          # [Step  965] Reset (OFF / nolkan) M8410
-RST M30                            # [Step  967] Reset (OFF / nolkan) M30
+LD M10                             # Hanya polling RS485-2 jika Master Enable Hidroponik ON
+ANDP M8013                         # Saat sisi naik (rising edge) Clock Pulse 1 detik
+SET M30                            # Kunci (latch ON) M30
+LD M10                             # Pastikan Hidroponik masih ON
+AND M30                            # Seri AND: M30 harus ON
+SET M8410                          # Kunci (latch ON) M8410
+ADPRW K1 H0003 H0000 K4 D950       # Modbus RTU Slave K1 Func H0003 Reg H0000 Len K4 -> Raw Modbus EC/TDS
+SUB D950 K125 D960                 # Kurang integer: Raw Modbus EC/TDS - K125 -> Nilai TDS (ppm)
+LD M30                             # Mulai cabang: jika M30 ON
+AND M8029                          # Seri AND: Instruction Execution Complete harus ON
+RST M8410                          # Reset (OFF / nolkan) M8410
+RST M30                            # Reset (OFF / nolkan) M30
+LDI M10                            # Jika Master Enable Hidroponik OFF (E-Stop / Alarm)
+RST M30                            # Hentikan polling RS485-2 (reset M30)
+RST M8410                          # Reset M8410
 
 # Initialize TDS Min/Max defaults on first scan if <= 0 (D1300=1100, D1301=1500)
 LD M8002                           # [Step  968] Mulai cabang: jika First Scan Pulse ON
@@ -686,38 +691,49 @@ MOV K20 D8409                      # [Step 2174] Salin nilai 16-bit K20 -> D8409
 MOV K300 D8411                     # [Step 2179] Salin nilai 16-bit K300 -> D8411
 RST M8410                          # [Step 2184] Reset (OFF / nolkan) M8410
 
-LDI M120                           # [Step 2186] Mulai cabang: jika M120 OFF
-ANI M121                           # [Step 2187] Seri AND NOT: M121 harus OFF
-ANI M122                           # [Step 2188] Seri AND NOT: M122 harus OFF
-ANI M123                           # [Step 2189] Seri AND NOT: M123 harus OFF
-SET M120                           # [Step 2190] Kunci (latch ON) M120
+LD M40                             # Hanya polling RS485-1 jika Master Enable Media Tanah ON
+ANI M120                           # Seri AND NOT: M120 harus OFF
+ANI M121                           # Seri AND NOT: M121 harus OFF
+ANI M122                           # Seri AND NOT: M122 harus OFF
+ANI M123                           # Seri AND NOT: M123 harus OFF
+SET M120                           # Kunci (latch ON) M120
 
-LD M120                            # [Step 2191] Mulai cabang: jika M120 ON
-ADPRW K1 H0003 H0004 K1 D200       # [Step 2192] Modbus RTU Slave K1 Func H0003 Reg H0004 Len K1 -> D200
-AND M8029                          # [Step 2203] Seri AND: Instruction Execution Complete harus ON
-RST M120                           # [Step 2204] Reset (OFF / nolkan) M120
-RST M2                             # [Step 2205] Reset (OFF / nolkan) M2
-SET M121                           # [Step 2206] Kunci (latch ON) M121
+LD M40                             # Pastikan Media Tanah ON
+AND M120                           # Seri AND: M120 harus ON
+ADPRW K1 H0003 H0004 K1 D200       # Modbus RTU Slave K1 Func H0003 Reg H0004 Len K1 -> D200
+AND M8029                          # Seri AND: Instruction Execution Complete harus ON
+RST M120                           # Reset (OFF / nolkan) M120
+RST M2                             # Reset (OFF / nolkan) M2
+SET M121                           # Kunci (latch ON) M121
 
-LD M121                            # [Step 2207] Mulai cabang: jika M121 ON
-ADPRW K1 H0003 H0005 K1 D202       # [Step 2208] Modbus RTU Slave K1 Func H0003 Reg H0005 Len K1 -> D202
-AND M8029                          # [Step 2219] Seri AND: Instruction Execution Complete harus ON
-RST M121                           # [Step 2220] Reset (OFF / nolkan) M121
-SET M122                           # [Step 2221] Kunci (latch ON) M122
+LD M40                             # Pastikan Media Tanah ON
+AND M121                           # Seri AND: M121 harus ON
+ADPRW K1 H0003 H0005 K1 D202       # Modbus RTU Slave K1 Func H0003 Reg H0005 Len K1 -> D202
+AND M8029                          # Seri AND: Instruction Execution Complete harus ON
+RST M121                           # Reset (OFF / nolkan) M121
+SET M122                           # Kunci (latch ON) M122
 
-LD M122                            # [Step 2222] Mulai cabang: jika M122 ON
-ADPRW K1 H0003 H0006 K1 D204       # [Step 2223] Modbus RTU Slave K1 Func H0003 Reg H0006 Len K1 -> D204
-AND M8029                          # [Step 2234] Seri AND: Instruction Execution Complete harus ON
-RST M122                           # [Step 2235] Reset (OFF / nolkan) M122
-SET M123                           # [Step 2236] Kunci (latch ON) M123
+LD M40                             # Pastikan Media Tanah ON
+AND M122                           # Seri AND: M122 harus ON
+ADPRW K1 H0003 H0006 K1 D204       # Modbus RTU Slave K1 Func H0003 Reg H0006 Len K1 -> D204
+AND M8029                          # Seri AND: Instruction Execution Complete harus ON
+RST M122                           # Reset (OFF / nolkan) M122
+SET M123                           # Kunci (latch ON) M123
 
-LD M123                            # [Step 2237] Mulai cabang: jika M123 ON
-ADPRW K1 H0003 H0003 K1 D250       # [Step 2238] Modbus RTU Slave K1 Func H0003 Reg H0003 Len K1 -> D250
-AND M8029                          # [Step 2249] Seri AND: Instruction Execution Complete harus ON
-RST M123                           # [Step 2250] Reset (OFF / nolkan) M123
-FLT D250 D260                      # [Step 2251] Konversi integer D250 -> float32 D260
-EDIV D260 E10.0 D340               # [Step 2256] Bagi float32: D260 / E10.0 -> D340
-SET M120                           # [Step 2269] Kunci (latch ON) M120
+LD M40                             # Pastikan Media Tanah ON
+AND M123                           # Seri AND: M123 harus ON
+ADPRW K1 H0003 H0003 K1 D250       # Modbus RTU Slave K1 Func H0003 Reg H0003 Len K1 -> D250
+AND M8029                          # Seri AND: Instruction Execution Complete harus ON
+RST M123                           # Reset (OFF / nolkan) M123
+FLT D250 D260                      # Konversi integer D250 -> float32 D260
+EDIV D260 E10.0 D340               # Bagi float32: D260 / E10.0 -> D340
+SET M120                           # Kunci (latch ON) M120
+
+LDI M40                            # Jika Master Enable Media Tanah OFF (E-Stop / Alarm)
+RST M120                           # Hentikan polling RS485-1 (reset M120..M123)
+RST M121
+RST M122
+RST M123
 
 
 # ==============================================================================
