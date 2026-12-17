@@ -79,7 +79,7 @@ See [docs/cli-and-mcp.md](docs/cli-and-mcp.md) for the full list of CLI subcomma
 - [Setup & USB Drivers](docs/setup-and-drivers.md) — Python setup and Windows/Linux/macOS USB access
 - [CLI & MCP Server Reference](docs/cli-and-mcp.md) — All `ladder` CLI commands and `ladder-mcp` tools
 - [PLC Reverse-Engineering Guide](docs/reverse_engineer.md) — Playbook for safely reverse-engineering new PLCs
-- **Easycon FX3UE:** [Workflow Guide](docs/easycon-fx3ue-workflow.md) · [Protocol Reference](docs/protocol-easycon-fx3ue-tcp.md) · [Program Bytecode](docs/easycon-fx3ue-program-format.md) · [Programming Manual (V2.8)](docs/easycon-fx3ue-programming-manual.md) · [Hardware Profile](docs/easycon-fx3ue.md)
+- **Easycon FX3UE:** [Workflow Guide](docs/easycon-fx3ue-workflow.md) · [Panduan Edit Efisien (ID)](docs/easycon-fx3ue-panduan-edit-efisien.md) · [Protocol Reference](docs/protocol-easycon-fx3ue-tcp.md) · [Program Bytecode](docs/easycon-fx3ue-program-format.md) · [Programming Manual (V2.8)](docs/easycon-fx3ue-programming-manual.md) · [Hardware Profile](docs/easycon-fx3ue.md)
 - **Omron CP1E:** [USB & FINS Protocol](docs/protocol-omron-usb-fins.md) · [UM & Ladder Format](docs/omron-cp1e-um-format.md) · [Hardware Profile](docs/omron-cp1e-e20sdr-a.md)
 - [Development & Testing](docs/development-and-testing.md) — Repo layout and offline `pytest` suite
 
