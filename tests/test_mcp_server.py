@@ -17,6 +17,8 @@ from ladder.mcp_server import (
     omron_restore_um,
     omron_write_bit,
     omron_write_memory,
+    openplc_write_bit,
+    openplc_write_memory,
 )
 
 
@@ -48,6 +50,12 @@ def test_mcp_server_registers_expected_tools() -> None:
         "easycon_run",
         "easycon_restore_program",
         "easycon_upload_ladder",
+        "openplc_get_info",
+        "openplc_read_memory",
+        "openplc_write_memory",
+        "openplc_read_bit",
+        "openplc_write_bit",
+        "openplc_compile_ladder_st",
     }
     assert expected.issubset(names)
 
@@ -82,3 +90,9 @@ def test_mcp_write_tools_require_explicit_confirm() -> None:
 
     with pytest.raises(PlcDriverError, match="confirm=True"):
         easycon_upload_ladder(["LD M1534", "OUT M1535", "END"], confirm=False)
+
+    with pytest.raises(PlcDriverError, match="confirm=True"):
+        openplc_write_memory("MW", 0, [1], confirm=False)
+
+    with pytest.raises(PlcDriverError, match="confirm=True"):
+        openplc_write_bit("QX", 0, 0, True, confirm=False)

@@ -15,6 +15,12 @@ from ladder.drivers.easycon.fx3ue import EasyconFX3UEDriver
 from ladder.drivers.easycon.transport import DEFAULT_EASYCON_HOST, DEFAULT_EASYCON_PORT
 from ladder.drivers.omron.cp1e import OmronCP1EDriver
 from ladder.drivers.omron.usb_transport import OMRON_CP1E_PID, OMRON_VID, inspect_usb_device
+from ladder.drivers.openplc.driver import (
+    DEFAULT_MODBUS_HOST,
+    DEFAULT_MODBUS_TCP_PORT,
+    OpenPlcDriver,
+)
+from ladder.core.ladder_ir import LadderProgram
 
 mcp = MCPServer("ladder")
 
@@ -314,6 +320,131 @@ def easycon_upload_ladder(
         )
     with EasyconFX3UEDriver(host=host, port=port) as plc:
         return plc.upload_ladder(instructions, resume_run=resume_run, dry_run=False)
+
+
+def _openplc_driver(
+    transport_mode: str = "tcp",
+    host: str = DEFAULT_MODBUS_HOST,
+    port: int = DEFAULT_MODBUS_TCP_PORT,
+    serial_port: str = "",
+    baudrate: int = 9600,
+    unit_id: int = 1,
+) -> OpenPlcDriver:
+    return OpenPlcDriver(
+        transport_mode=transport_mode,  # type: ignore[arg-type]
+        host=host,
+        port=port,
+        serial_port=serial_port,
+        baudrate=baudrate,
+        unit_id=unit_id,
+    )
+
+
+@mcp.tool()
+def openplc_get_info(
+    transport_mode: str = "tcp",
+    host: str = DEFAULT_MODBUS_HOST,
+    port: int = DEFAULT_MODBUS_TCP_PORT,
+    serial_port: str = "",
+    baudrate: int = 9600,
+    unit_id: int = 1,
+) -> dict[str, Any]:
+    """Connect and read OpenPLC / Modbus TCP or RTU target metadata."""
+    with _openplc_driver(transport_mode, host, port, serial_port, baudrate, unit_id) as plc:
+        return plc.get_info().model_dump(mode="json")
+
+
+@mcp.tool()
+def openplc_read_memory(
+    area: str,
+    address: int,
+    count: int = 1,
+    transport_mode: str = "tcp",
+    host: str = DEFAULT_MODBUS_HOST,
+    port: int = DEFAULT_MODBUS_TCP_PORT,
+    serial_port: str = "",
+    baudrate: int = 9600,
+    unit_id: int = 1,
+) -> dict[str, Any]:
+    """Read registers/coils from an OpenPLC / Modbus target (COIL, QX, DI, IX, IR, IW, QW, MW, MD, HR)."""
+    with _openplc_driver(transport_mode, host, port, serial_port, baudrate, unit_id) as plc:
+        return plc.read_memory(area=area, address=address, count=count).model_dump(mode="json")
+
+
+@mcp.tool()
+def openplc_write_memory(
+    area: str,
+    address: int,
+    values: list[int],
+    transport_mode: str = "tcp",
+    host: str = DEFAULT_MODBUS_HOST,
+    port: int = DEFAULT_MODBUS_TCP_PORT,
+    serial_port: str = "",
+    baudrate: int = 9600,
+    unit_id: int = 1,
+    confirm: bool = False,
+) -> dict[str, Any]:
+    """Write registers/coils to an OpenPLC / Modbus target. Refuses live writes unless confirm=True."""
+    if not confirm:
+        raise PlcDriverError(
+            "Refusing live OpenPLC/Modbus memory write without confirm=True. "
+            "Set confirm=True explicitly after verifying target area and values."
+        )
+    with _openplc_driver(transport_mode, host, port, serial_port, baudrate, unit_id) as plc:
+        return plc.write_memory(area=area, address=address, values=values, dry_run=False).model_dump(
+            mode="json"
+        )
+
+
+@mcp.tool()
+def openplc_read_bit(
+    area: str,
+    word: int,
+    bit: int,
+    transport_mode: str = "tcp",
+    host: str = DEFAULT_MODBUS_HOST,
+    port: int = DEFAULT_MODBUS_TCP_PORT,
+    serial_port: str = "",
+    baudrate: int = 9600,
+    unit_id: int = 1,
+) -> dict[str, Any]:
+    """Read a single boolean bit from an OpenPLC / Modbus bit or register area."""
+    with _openplc_driver(transport_mode, host, port, serial_port, baudrate, unit_id) as plc:
+        state = plc.read_bit(area=area, word=word, bit=bit)
+    return {"area": area.upper(), "word": word, "bit": bit, "value": state}
+
+
+@mcp.tool()
+def openplc_write_bit(
+    area: str,
+    word: int,
+    bit: int,
+    value: bool,
+    transport_mode: str = "tcp",
+    host: str = DEFAULT_MODBUS_HOST,
+    port: int = DEFAULT_MODBUS_TCP_PORT,
+    serial_port: str = "",
+    baudrate: int = 9600,
+    unit_id: int = 1,
+    confirm: bool = False,
+) -> dict[str, Any]:
+    """Write a single boolean bit on an OpenPLC / Modbus target. Refuses unless confirm=True."""
+    if not confirm:
+        raise PlcDriverError(
+            "Refusing live OpenPLC/Modbus bit write without confirm=True. "
+            "Set confirm=True explicitly after verifying target bit and safety."
+        )
+    with _openplc_driver(transport_mode, host, port, serial_port, baudrate, unit_id) as plc:
+        return plc.write_bit(area=area, word=word, bit=bit, value=value, dry_run=False).model_dump(
+            mode="json"
+        )
+
+
+@mcp.tool()
+def openplc_compile_ladder_st(program: dict[str, Any]) -> dict[str, Any]:
+    """Compile a LadderProgram IR JSON object into OpenPLC IEC 61131-3 Structured Text."""
+    parsed = LadderProgram.model_validate(program)
+    return OpenPlcDriver().compile_ladder_ir(parsed).model_dump(mode="json")
 
 
 def main() -> None:
