@@ -559,21 +559,27 @@ LD M10                             # [Step 1752] Mulai cabang: jika Master Enabl
 ANDP M8013                         # [Step 1753] Seri pulsa naik (1 scan): Clock Pulse 1 detik
 DMOV C235 D1100                    # [Step 1755] Salin nilai 32-bit High-Speed Counter Flow X000 -> Pulse Flow/detik
 FLT D1100 D1105                    # [Step 1764] Konversi integer Pulse Flow/detik -> float32 D1105
-EDIV D1105 E7.5 D1110              # [Step 1769] Bagi float32: D1105 / E7.5 -> D1110
-EMOV D1110 D1115                   # [Step 1782] Salin float32 D1110 -> Debit Air Instan (L/mnt)
+EDIV D1105 E7.5 D1110              # [Step 1769] Bagi float32: D1105 / E7.5 -> Debit Air Instan (L/mnt)
 RST C235                           # [Step 1791] Reset (OFF / nolkan) High-Speed Counter Flow X000
+ECMP D1110 E0.0 M230               # Pastikan Debit Air Instan >= 0.0 (M232 ON jika < 0)
 
-LD M10                             # [Step 1793] Mulai cabang: jika Master Enable Hidroponik ON
-AND M131                           # [Step 1794] Seri AND: M131 harus ON
-ANI M130                           # [Step 1795] Seri AND NOT: M130 harus OFF
-ANDP M8013                         # [Step 1796] Seri pulsa naik (1 scan): Clock Pulse 1 detik
-ECMP D1115 E0.25 M132              # [Step 1798] Bandingkan float32 Debit Air Instan (L/mnt) vs E0.25 -> flag M132..+2
-LD M132                            # [Step 1811] Mulai cabang: jika M132 ON
-OR T40                             # [Step 1812] Paralel OR: atau T40 ON
-ANB                                # [Step 1813] Gabung seri dua blok paralel (ANB)
-RST M131                           # [Step 1814] Reset (OFF / nolkan) M131
-EMOV D1115 D1150                   # [Step 1815] Salin float32 Debit Air Instan (L/mnt) -> Debit Air Terfilter
-ESUB D1160 D1150 D1154             # [Step 1824] Kurang float32: Setpoint Target Debit Air - Debit Air Terfilter -> D1154
+LD M10                             # Jika Hidroponik ON
+ANDP M8013                         # Pulsa 1 detik
+AND M232                           # Jika Debit Air Instan < 0.0
+EMOV E0.0 D1110                    # Clamp Debit Air Instan ke 0.0
+
+LD M10                             # Mulai cabang: jika Master Enable Hidroponik ON
+AND M131                           # Seri AND: M131 harus ON
+ANI M130                           # Seri AND NOT: M130 harus OFF
+ANDP M8013                         # Seri pulsa naik (1 scan): Clock Pulse 1 detik
+ECMP D1110 E0.25 M132              # Bandingkan Debit Air Instan D1110 vs E0.25 -> flag M132..+2
+LD M132                            # Mulai cabang: jika M132 ON
+OR T40                             # Paralel OR: atau T40 ON
+ANB                                # Gabung seri dua blok paralel (ANB)
+RST M131                           # Reset (OFF / nolkan) M131
+EMOV D1110 D1150                   # Inisialisasi Debit Air Terfilter dari D1110
+EMOV D1150 D1115                   # Sinkronkan D1115 (HMI/Web) dengan Debit Air Terfilter
+ESUB D1160 D1150 D1154             # Kurang float32: Setpoint Target Debit Air - Debit Air Terfilter -> D1154
 
 LD M10                             # [Step 1837] Mulai cabang: jika Master Enable Hidroponik ON
 AND M131                           # [Step 1838] Seri AND: M131 harus ON
@@ -582,14 +588,28 @@ EMOV D1166 D1156                   # [Step 1840] Salin float32 D1166 -> D1156
 INT D1156 D1180                    # [Step 1849] Konversi float32 D1156 -> integer D1180
 LIMIT K0 K4095 D1180 D1140         # [Step 1854] Batasi nilai D1180 di rentang [K0..K4095] -> Output DAC Pompa Sirkulasi
 
-LD M10                             # [Step 1863] Mulai cabang: jika Master Enable Hidroponik ON
-ANI M130                           # [Step 1864] Seri AND NOT: M130 harus OFF
-ANI M131                           # [Step 1865] Seri AND NOT: M131 harus OFF
-ANDP M8013                         # [Step 1866] Seri pulsa naik (1 scan): Clock Pulse 1 detik
-EMUL D1150 E0.65 D1174             # [Step 1868] Kali float32: Debit Air Terfilter * E0.65 -> D1174
-EMUL D1115 E0.35 D1176             # [Step 1881] Kali float32: Debit Air Instan (L/mnt) * E0.35 -> D1176
-EADD D1174 D1176 D1150             # [Step 1894] Tambah float32: D1174 + D1176 -> Debit Air Terfilter
-ESUB D1160 D1150 D1152             # [Step 1907] Kurang float32: Setpoint Target Debit Air - Debit Air Terfilter -> D1152
+LD M10                             # Mulai cabang: jika Master Enable Hidroponik ON
+ANI M130                           # Seri AND NOT: M130 harus OFF
+ANI M131                           # Seri AND NOT: M131 harus OFF
+ANDP M8013                         # Seri pulsa naik (1 scan): Clock Pulse 1 detik
+EMUL D1150 E0.85 D1174             # Filter EMA stabil (85% nilai lama): D1150 * 0.85 -> D1174
+EMUL D1110 E0.15 D1176             # Filter EMA stabil (15% nilai baru): D1110 * 0.15 -> D1176
+EADD D1174 D1176 D1150             # Gabung EMA -> Debit Air Terfilter D1150
+ECMP D1150 E0.0 M233               # Pastikan Debit Air Terfilter >= 0.0 (M235 ON jika < 0)
+
+LD M10                             # Jika Hidroponik ON
+ANI M130                           # M130 OFF
+ANI M131                           # M131 OFF
+ANDP M8013                         # Pulsa 1 detik
+AND M235                           # Jika D1150 < 0.0
+EMOV E0.0 D1150                    # Clamp D1150 ke 0.0
+
+LD M10                             # Jika Hidroponik ON
+ANI M130                           # M130 OFF
+ANI M131                           # M131 OFF
+ANDP M8013                         # Pulsa 1 detik
+EMOV D1150 D1115                   # Terbitkan Debit Air Terfilter ke D1115 (HMI & Website)
+ESUB D1160 D1150 D1152             # Kurang float32: Setpoint Target Debit Air - Debit Air Terfilter -> D1152
 ECMP D1152 D1168 M135              # [Step 1920] Bandingkan float32 D1152 vs D1168 -> flag M135..+2
 EMUL D1168 E-1.0 D1178             # [Step 1933] Kali float32: D1168 * E-1.0 -> D1178
 ECMP D1152 D1178 M138              # [Step 1946] Bandingkan float32 D1152 vs D1178 -> flag M138..+2
@@ -638,11 +658,14 @@ AND M130                           # [Step 2122] Seri AND: M130 harus ON
 RST M131                           # [Step 2123] Reset (OFF / nolkan) M131
 FLT D1140 D1156                    # [Step 2124] Konversi integer Output DAC Pompa Sirkulasi -> float32 D1156
 
-LDI M10                            # [Step 2129] Mulai cabang: jika Master Enable Hidroponik OFF
-ANI M130                           # [Step 2130] Seri AND NOT: M130 harus OFF
-RST M131                           # [Step 2131] Reset (OFF / nolkan) M131
-MOV K0 D1140                       # [Step 2132] Salin nilai 16-bit K0 -> Output DAC Pompa Sirkulasi
-EMOV E0.0 D1156                    # [Step 2137] Salin float32 E0.0 -> D1156
+LDI M10                            # Jika Master Enable Hidroponik OFF
+ANI M130                           # M130 OFF
+RST M131                           # Reset (OFF / nolkan) M131
+MOV K0 D1140                       # Salin nilai 16-bit K0 -> Output DAC Pompa Sirkulasi
+EMOV E0.0 D1156                    # Salin float32 E0.0 -> D1156
+EMOV E0.0 D1110                    # Nolkan Debit Air Instan saat pompa mati
+EMOV E0.0 D1115                    # Nolkan D1115 (HMI/Web) saat pompa mati
+EMOV E0.0 D1150                    # Nolkan Debit Air Terfilter saat pompa mati
 
 LD M8011                           # [Step 2146] Mulai cabang: jika Clock Pulse 10ms ON
 ANI M17                            # [Step 2147] Seri AND NOT: M17 harus OFF
