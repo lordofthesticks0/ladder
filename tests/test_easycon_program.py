@@ -179,3 +179,14 @@ def test_encode_fx3u_extended_coil_and_timer_counter_rst_parity() -> None:
         prog = decode_fx3u_program(raw)
         assert prog.unknown_count == 0
         assert encode_fx3u_program(prog.mnemonics) == raw
+
+
+def test_encode_fx3u_program_strips_inline_comments() -> None:
+    raw = encode_fx3u_program([
+        "# Header comment",
+        "LD M10  # Cek sistem hidroponik",
+        "OUT Y000 ; Nyalakan pompa AB Mix",
+        "END # Akhir program",
+    ])
+    expected = encode_fx3u_program(["LD M10", "OUT Y000", "END"])
+    assert raw == expected

@@ -1,0 +1,911 @@
+# ==============================================================================
+# Easycon FX3UE Optimized Ladder v2:
+#   - Auto-Priming Velocity PI Circulation Flow Control (SP = 1.5 L/min)
+#   - Time-Proportional PID AB Mix Control (Y000, SP = 1300 ppm, 1100-1500 range)
+#   - Split-Range Time-Proportional PID pH Control (Y002/Y003, SP = 6.00 pH)
+#   - Flow Interlock (M150: filtered flow >= 1.0 L/min) & Sensor Glitch Guards
+#   - 100% Existing HMI/Website Register & Coil Compatibility Preserved
+# ==============================================================================
+
+
+# ==============================================================================
+# [Step 0..6] 1. Master System Enable (X004=E-Stop, M100=Hydro Disable, M111=Soil Disable)
+# ==============================================================================
+LDI X004                           # [Step    0] Mulai cabang: jika Tombol Emergency Stop OFF
+MPS                                # [Step    1] Simpan status logika cabang ke stack (MPS)
+ANI M100                           # [Step    2] Seri AND NOT: Disable Sistem Hidroponik harus OFF
+OUT M10                            # [Step    3] Keluarkan output ke Master Enable Hidroponik
+MPP                                # [Step    4] Ambil & hapus status logika dari stack (MPP)
+ANI M111                           # [Step    5] Seri AND NOT: Disable Sistem Tanah harus OFF
+OUT M40                            # [Step    6] Keluarkan output ke Master Enable Media Tanah
+
+
+# ==============================================================================
+# [Step 7..25] 2. Flow Interlock (M150 = ON when M10=ON and filtered flow D1150 >= 1.0 L/min)
+# ==============================================================================
+LD M10                             # [Step    7] Mulai cabang: jika Master Enable Hidroponik ON
+ECMP D1150 E1.0 M151               # [Step    8] Bandingkan float32 Debit Air Terfilter vs E1.0 -> flag M151..+2
+LD M10                             # [Step   21] Mulai cabang: jika Master Enable Hidroponik ON
+LD M151                            # [Step   22] Mulai cabang: jika M151 ON
+OR M152                            # [Step   23] Paralel OR: atau M152 ON
+ANB                                # [Step   24] Gabung seri dua blok paralel (ANB)
+OUT M150                           # [Step   25] Keluarkan output ke Flow Interlock (Flow >= 1.0 L/mnt)
+
+
+# ==============================================================================
+# [Step 26..906] 3. pH Sensor (Ch0 -> D800 -> D840) & Split-Range Time-Proportional PID (Y002/Y003)
+# ==============================================================================
+LD M10                             # [Step   26] Mulai cabang: jika Master Enable Hidroponik ON
+ANDP M8011                         # [Step   27] Seri pulsa naik (1 scan): Clock Pulse 10ms
+RD3A K0 D0 D800                    # [Step   29] Baca modul analog Ch K0 -> Raw ADC pH
+FLT D800 D820                      # [Step   36] Konversi integer Raw ADC pH -> float32 D820
+ESUB D820 D822 D824                # [Step   41] Kurang float32: D820 - D822 -> D824
+ESUB D826 D828 D830                # [Step   54] Kurang float32: D826 - D828 -> D830
+ESUB D832 D822 D834                # [Step   67] Kurang float32: D832 - D822 -> D834
+EMUL D824 D830 D836                # [Step   80] Kali float32: D824 * D830 -> D836
+EDIV D836 D834 D838                # [Step   93] Bagi float32: D836 / D834 -> D838
+EADD D838 D828 D840                # [Step  106] Tambah float32: D838 + D828 -> Nilai pH Terkalibrasi
+
+# Initialize pH Min/Max defaults on first scan if zero (D1310=5.5, D1312=6.5)
+LD M8002                           # [Step  119] Mulai cabang: jika First Scan Pulse ON
+ECMP D1310 E0.0 M207               # [Step  120] Bandingkan float32 pH Min (Web/PLC) vs E0.0 -> flag M207..+2
+LD M8002                           # [Step  133] Mulai cabang: jika First Scan Pulse ON
+AND M208                           # [Step  134] Seri AND: M208 harus ON
+EMOV E5.5 D1310                    # [Step  135] Salin float32 E5.5 -> pH Min (Web/PLC)
+LD M8002                           # [Step  144] Mulai cabang: jika First Scan Pulse ON
+ECMP D1312 E0.0 M207               # [Step  145] Bandingkan float32 pH Max (Web/PLC) vs E0.0 -> flag M207..+2
+LD M8002                           # [Step  158] Mulai cabang: jika First Scan Pulse ON
+AND M208                           # [Step  159] Seri AND: M208 harus ON
+EMOV E6.5 D1312                    # [Step  160] Salin float32 E6.5 -> pH Max (Web/PLC)
+
+# Compute pH PID setpoint D1240 = (D1310 + D1312) / 2.0 & status flags M800..M812
+LD M10                             # [Step  169] Mulai cabang: jika Master Enable Hidroponik ON
+EADD D1310 D1312 D1314             # [Step  170] Tambah float32: pH Min (Web/PLC) + pH Max (Web/PLC) -> D1314
+EDIV D1314 E2.0 D1240              # [Step  183] Bagi float32: D1314 / E2.0 -> Setpoint PID pH
+ECMP D840 D1310 M800               # [Step  196] Bandingkan float32 Nilai pH Terkalibrasi vs pH Min (Web/PLC) -> flag M800..+2
+ECMP D840 D1312 M810               # [Step  209] Bandingkan float32 Nilai pH Terkalibrasi vs pH Max (Web/PLC) -> flag M810..+2
+
+# Initialize pH PID tuning defaults on first scan if deadband (D1248) == 0.0
+LD M8002                           # [Step  222] Mulai cabang: jika First Scan Pulse ON
+ECMP D1248 E0.0 M207               # [Step  223] Bandingkan float32 D1248 vs E0.0 -> flag M207..+2
+LD M8002                           # [Step  236] Mulai cabang: jika First Scan Pulse ON
+AND M208                           # [Step  237] Seri AND: M208 harus ON
+EMOV E2.0 D1242                    # [Step  238] Salin float32 E2.0 -> D1242
+EMOV E0.25 D1244                   # [Step  247] Salin float32 E0.25 -> D1244
+EMOV E1.5 D1246                    # [Step  256] Salin float32 E1.5 -> D1246
+EMOV E0.15 D1248                   # [Step  265] Salin float32 E0.15 -> D1248
+EMOV E0.4 D1250                    # [Step  274] Salin float32 E0.4 -> D1250
+EMOV E3.0 D1252                    # [Step  283] Salin float32 E3.0 -> D1252
+EMOV E1.5 D1254                    # [Step  292] Salin float32 E1.5 -> D1254
+EMOV E0.0 D1264                    # [Step  301] Salin float32 E0.0 -> D1264
+RST M211                           # [Step  310] Reset (OFF / nolkan) M211
+
+# pH Sensor Glitch Guard: M174 = ON only when 2.5 < D840 < 11.5
+LD M10                             # [Step  311] Mulai cabang: jika Master Enable Hidroponik ON
+ECMP D840 E2.5 M171                # [Step  312] Bandingkan float32 Nilai pH Terkalibrasi vs E2.5 -> flag M171..+2
+ECMP D840 E11.5 M177               # [Step  325] Bandingkan float32 Nilai pH Terkalibrasi vs E11.5 -> flag M177..+2
+LD M171                            # [Step  338] Mulai cabang: jika M171 ON
+AND M179                           # [Step  339] Seri AND: M179 harus ON
+OUT M174                           # [Step  340] Keluarkan output ke Sensor pH Valid
+
+# Initialize pH prev_pv (D1266) on first valid reading to prevent derivative kick
+LD M10                             # [Step  341] Mulai cabang: jika Master Enable Hidroponik ON
+AND M174                           # [Step  342] Seri AND: Sensor pH Valid harus ON
+ANI M211                           # [Step  343] Seri AND NOT: M211 harus OFF
+EMOV D840 D1266                    # [Step  344] Salin float32 Nilai pH Terkalibrasi -> D1266
+SET M211                           # [Step  353] Kunci (latch ON) M211
+
+# pH PID Cycle Timer: T21 = 45.0s (K450) self-resetting
+LD M10                             # [Step  354] Mulai cabang: jika Master Enable Hidroponik ON
+AND M150                           # [Step  355] Seri AND: Flow Interlock (Flow >= 1.0 L/mnt) harus ON
+ANI M11                            # [Step  356] Seri AND NOT: Tahan Otomatis Hidroponik harus OFF
+ANI T21                            # [Step  357] Seri AND NOT: T21 harus OFF
+OUT T21 K450                       # [Step  358] Jalankan Timer/Counter T21 dengan preset K450
+
+# Every 45s (LDP T21): run Split-Range PID pH calculation
+LD M10                             # [Step  361] Mulai cabang: jika Master Enable Hidroponik ON
+AND M150                           # [Step  362] Seri AND: Flow Interlock (Flow >= 1.0 L/mnt) harus ON
+ANI M11                            # [Step  363] Seri AND NOT: Tahan Otomatis Hidroponik harus OFF
+AND M174                           # [Step  364] Seri AND: Sensor pH Valid harus ON
+ANDP T21                           # [Step  365] Seri pulsa naik (1 scan): T21
+EMOV D840 D1260                    # [Step  367] Salin float32 Nilai pH Terkalibrasi -> D1260
+ESUB D1240 D1260 D1262             # [Step  376] Kurang float32: Setpoint PID pH - D1260 -> D1262
+ECMP D1262 D1248 M180              # [Step  389] Bandingkan float32 D1262 vs D1248 -> flag M180..+2
+EMUL D1248 E-1.0 D1274             # [Step  402] Kali float32: D1248 * E-1.0 -> D1274
+ECMP D1262 D1274 M183              # [Step  415] Bandingkan float32 D1262 vs D1274 -> flag M183..+2
+
+# If inside deadband (|err| <= 0.15 pH): zero output and reset integral
+LD M10                             # [Step  428] Mulai cabang: jika Master Enable Hidroponik ON
+AND M150                           # [Step  429] Seri AND: Flow Interlock (Flow >= 1.0 L/mnt) harus ON
+ANI M11                            # [Step  430] Seri AND NOT: Tahan Otomatis Hidroponik harus OFF
+AND M174                           # [Step  431] Seri AND: Sensor pH Valid harus ON
+ANDP T21                           # [Step  432] Seri pulsa naik (1 scan): T21
+ANI M180                           # [Step  434] Seri AND NOT: M180 harus OFF
+ANI M185                           # [Step  435] Seri AND NOT: M185 harus OFF
+EMOV E0.0 D1264                    # [Step  436] Salin float32 E0.0 -> D1264
+EMOV E0.0 D1268                    # [Step  445] Salin float32 E0.0 -> D1268
+
+# If outside deadband (err > +0.15 OR err < -0.15): compute P + I - D_meas
+LD M10                             # [Step  454] Mulai cabang: jika Master Enable Hidroponik ON
+AND M150                           # [Step  455] Seri AND: Flow Interlock (Flow >= 1.0 L/mnt) harus ON
+ANI M11                            # [Step  456] Seri AND NOT: Tahan Otomatis Hidroponik harus OFF
+AND M174                           # [Step  457] Seri AND: Sensor pH Valid harus ON
+ANDP T21                           # [Step  458] Seri pulsa naik (1 scan): T21
+LD M180                            # [Step  460] Mulai cabang: jika M180 ON
+OR M185                            # [Step  461] Paralel OR: atau M185 ON
+ANB                                # [Step  462] Gabung seri dua blok paralel (ANB)
+EMUL D1244 D1262 D1276             # [Step  463] Kali float32: D1244 * D1262 -> D1276
+EADD D1264 D1276 D1264             # [Step  476] Tambah float32: D1264 + D1276 -> D1264
+EMUL D1254 E-1.0 D1276             # [Step  489] Kali float32: D1254 * E-1.0 -> D1276
+ECMP D1264 D1254 M186              # [Step  502] Bandingkan float32 D1264 vs D1254 -> flag M186..+2
+ECMP D1264 D1276 M189              # [Step  515] Bandingkan float32 D1264 vs D1276 -> flag M189..+2
+LD M10                             # [Step  528] Mulai cabang: jika Master Enable Hidroponik ON
+AND M150                           # [Step  529] Seri AND: Flow Interlock (Flow >= 1.0 L/mnt) harus ON
+ANI M11                            # [Step  530] Seri AND NOT: Tahan Otomatis Hidroponik harus OFF
+AND M174                           # [Step  531] Seri AND: Sensor pH Valid harus ON
+ANDP T21                           # [Step  532] Seri pulsa naik (1 scan): T21
+AND M186                           # [Step  534] Seri AND: M186 harus ON
+EMOV D1254 D1264                   # [Step  535] Salin float32 D1254 -> D1264
+LD M10                             # [Step  544] Mulai cabang: jika Master Enable Hidroponik ON
+AND M150                           # [Step  545] Seri AND: Flow Interlock (Flow >= 1.0 L/mnt) harus ON
+ANI M11                            # [Step  546] Seri AND NOT: Tahan Otomatis Hidroponik harus OFF
+AND M174                           # [Step  547] Seri AND: Sensor pH Valid harus ON
+ANDP T21                           # [Step  548] Seri pulsa naik (1 scan): T21
+AND M191                           # [Step  550] Seri AND: M191 harus ON
+EMOV D1276 D1264                   # [Step  551] Salin float32 D1276 -> D1264
+
+# Combine P + I - Kd*(pv - prev_pv) -> u_sec (D1268)
+LD M10                             # [Step  560] Mulai cabang: jika Master Enable Hidroponik ON
+AND M150                           # [Step  561] Seri AND: Flow Interlock (Flow >= 1.0 L/mnt) harus ON
+ANI M11                            # [Step  562] Seri AND NOT: Tahan Otomatis Hidroponik harus OFF
+AND M174                           # [Step  563] Seri AND: Sensor pH Valid harus ON
+ANDP T21                           # [Step  564] Seri pulsa naik (1 scan): T21
+LD M180                            # [Step  566] Mulai cabang: jika M180 ON
+OR M185                            # [Step  567] Paralel OR: atau M185 ON
+ANB                                # [Step  568] Gabung seri dua blok paralel (ANB)
+EMUL D1242 D1262 D1276             # [Step  569] Kali float32: D1242 * D1262 -> D1276
+EADD D1276 D1264 D1276             # [Step  582] Tambah float32: D1276 + D1264 -> D1276
+ESUB D1260 D1266 D1278             # [Step  595] Kurang float32: D1260 - D1266 -> D1278
+EMUL D1246 D1278 D1278             # [Step  608] Kali float32: D1246 * D1278 -> D1278
+ESUB D1276 D1278 D1268             # [Step  621] Kurang float32: D1276 - D1278 -> D1268
+
+# Update prev_pv (D1266) and compare u_sec against +/-T_min and +/-T_max
+LD M10                             # [Step  634] Mulai cabang: jika Master Enable Hidroponik ON
+AND M150                           # [Step  635] Seri AND: Flow Interlock (Flow >= 1.0 L/mnt) harus ON
+ANI M11                            # [Step  636] Seri AND NOT: Tahan Otomatis Hidroponik harus OFF
+AND M174                           # [Step  637] Seri AND: Sensor pH Valid harus ON
+ANDP T21                           # [Step  638] Seri pulsa naik (1 scan): T21
+EMOV D1260 D1266                   # [Step  640] Salin float32 D1260 -> D1266
+EMUL D1250 E-1.0 D1278             # [Step  649] Kali float32: D1250 * E-1.0 -> D1278
+EMUL D1252 E-1.0 D1280             # [Step  662] Kali float32: D1252 * E-1.0 -> D1280
+ECMP D1268 D1250 M192              # [Step  675] Bandingkan float32 D1268 vs D1250 -> flag M192..+2
+ECMP D1268 D1278 M195              # [Step  688] Bandingkan float32 D1268 vs D1278 -> flag M195..+2
+ECMP D1268 D1252 M198              # [Step  701] Bandingkan float32 D1268 vs D1252 -> flag M198..+2
+ECMP D1268 D1280 M201              # [Step  714] Bandingkan float32 D1268 vs D1280 -> flag M201..+2
+
+# Clamp u_sec to [-T_max, +T_max]
+LD M10                             # [Step  727] Mulai cabang: jika Master Enable Hidroponik ON
+AND M150                           # [Step  728] Seri AND: Flow Interlock (Flow >= 1.0 L/mnt) harus ON
+ANI M11                            # [Step  729] Seri AND NOT: Tahan Otomatis Hidroponik harus OFF
+AND M174                           # [Step  730] Seri AND: Sensor pH Valid harus ON
+ANDP T21                           # [Step  731] Seri pulsa naik (1 scan): T21
+AND M198                           # [Step  733] Seri AND: M198 harus ON
+EMOV D1252 D1268                   # [Step  734] Salin float32 D1252 -> D1268
+LD M10                             # [Step  743] Mulai cabang: jika Master Enable Hidroponik ON
+AND M150                           # [Step  744] Seri AND: Flow Interlock (Flow >= 1.0 L/mnt) harus ON
+ANI M11                            # [Step  745] Seri AND NOT: Tahan Otomatis Hidroponik harus OFF
+AND M174                           # [Step  746] Seri AND: Sensor pH Valid harus ON
+ANDP T21                           # [Step  747] Seri pulsa naik (1 scan): T21
+AND M203                           # [Step  749] Seri AND: M203 harus ON
+EMOV D1280 D1268                   # [Step  750] Salin float32 D1280 -> D1268
+
+# Split-range dispatch: u_sec >= +T_min (M192 OR M193) -> pH Up (M175, D1272)
+LD M10                             # [Step  759] Mulai cabang: jika Master Enable Hidroponik ON
+AND M150                           # [Step  760] Seri AND: Flow Interlock (Flow >= 1.0 L/mnt) harus ON
+ANI M11                            # [Step  761] Seri AND NOT: Tahan Otomatis Hidroponik harus OFF
+AND M174                           # [Step  762] Seri AND: Sensor pH Valid harus ON
+ANDP T21                           # [Step  763] Seri pulsa naik (1 scan): T21
+LD M192                            # [Step  765] Mulai cabang: jika M192 ON
+OR M193                            # [Step  766] Paralel OR: atau M193 ON
+ANB                                # [Step  767] Gabung seri dua blok paralel (ANB)
+EMUL D1268 E10.0 D1270             # [Step  768] Kali float32: D1268 * E10.0 -> D1270
+INT D1270 D1272                    # [Step  781] Konversi float32 D1270 -> integer D1272
+LIMIT K4 K30 D1272 D1272           # [Step  786] Batasi nilai D1272 di rentang [K4..K30] -> D1272
+MOV K0 D1273                       # [Step  795] Salin nilai 16-bit K0 -> D1273
+SET M175                           # [Step  800] Kunci (latch ON) M175
+RST M176                           # [Step  801] Reset (OFF / nolkan) M176
+
+# Split-range dispatch: u_sec <= -T_min (M196 OR M197) -> pH Down (M176, D1273)
+LD M10                             # [Step  802] Mulai cabang: jika Master Enable Hidroponik ON
+AND M150                           # [Step  803] Seri AND: Flow Interlock (Flow >= 1.0 L/mnt) harus ON
+ANI M11                            # [Step  804] Seri AND NOT: Tahan Otomatis Hidroponik harus OFF
+AND M174                           # [Step  805] Seri AND: Sensor pH Valid harus ON
+ANDP T21                           # [Step  806] Seri pulsa naik (1 scan): T21
+LD M196                            # [Step  808] Mulai cabang: jika M196 ON
+OR M197                            # [Step  809] Paralel OR: atau M197 ON
+ANB                                # [Step  810] Gabung seri dua blok paralel (ANB)
+EMUL D1268 E-10.0 D1270            # [Step  811] Kali float32: D1268 * E-10.0 -> D1270
+INT D1270 D1273                    # [Step  824] Konversi float32 D1270 -> integer D1273
+LIMIT K4 K30 D1273 D1273           # [Step  829] Batasi nilai D1273 di rentang [K4..K30] -> D1273
+MOV K0 D1272                       # [Step  838] Salin nilai 16-bit K0 -> D1272
+SET M176                           # [Step  843] Kunci (latch ON) M176
+RST M175                           # [Step  844] Reset (OFF / nolkan) M175
+
+# Split-range dispatch: |u_sec| < T_min -> both OFF
+LD M10                             # [Step  845] Mulai cabang: jika Master Enable Hidroponik ON
+AND M150                           # [Step  846] Seri AND: Flow Interlock (Flow >= 1.0 L/mnt) harus ON
+ANI M11                            # [Step  847] Seri AND NOT: Tahan Otomatis Hidroponik harus OFF
+AND M174                           # [Step  848] Seri AND: Sensor pH Valid harus ON
+ANDP T21                           # [Step  849] Seri pulsa naik (1 scan): T21
+ANI M192                           # [Step  851] Seri AND NOT: M192 harus OFF
+ANI M193                           # [Step  852] Seri AND NOT: M193 harus OFF
+ANI M196                           # [Step  853] Seri AND NOT: M196 harus OFF
+ANI M197                           # [Step  854] Seri AND NOT: M197 harus OFF
+MOV K0 D1272                       # [Step  855] Salin nilai 16-bit K0 -> D1272
+MOV K0 D1273                       # [Step  860] Salin nilai 16-bit K0 -> D1273
+RST M175                           # [Step  865] Reset (OFF / nolkan) M175
+RST M176                           # [Step  866] Reset (OFF / nolkan) M176
+
+# Variable pulse duration timers T20 (pH Up) and T30 (pH Down)
+LD M10                             # [Step  867] Mulai cabang: jika Master Enable Hidroponik ON
+AND M150                           # [Step  868] Seri AND: Flow Interlock (Flow >= 1.0 L/mnt) harus ON
+ANI M11                            # [Step  869] Seri AND NOT: Tahan Otomatis Hidroponik harus OFF
+AND M175                           # [Step  870] Seri AND: M175 harus ON
+OUT T20 D1272                      # [Step  871] Jalankan Timer/Counter T20 dengan preset D1272
+LD T20                             # [Step  874] Mulai cabang: jika T20 ON
+RST M175                           # [Step  875] Reset (OFF / nolkan) M175
+
+LD M10                             # [Step  876] Mulai cabang: jika Master Enable Hidroponik ON
+AND M150                           # [Step  877] Seri AND: Flow Interlock (Flow >= 1.0 L/mnt) harus ON
+ANI M11                            # [Step  878] Seri AND NOT: Tahan Otomatis Hidroponik harus OFF
+AND M176                           # [Step  879] Seri AND: M176 harus ON
+OUT T30 D1273                      # [Step  880] Jalankan Timer/Counter T30 dengan preset D1273
+LD T30                             # [Step  883] Mulai cabang: jika T30 ON
+RST M176                           # [Step  884] Reset (OFF / nolkan) M176
+
+# Safety reset of pH auto latches if system disabled, no flow, inhibited, or sensor glitch
+LDI M10                            # [Step  885] Mulai cabang: jika Master Enable Hidroponik OFF
+ORI M150                           # [Step  886] Paralel OR NOT: atau Flow Interlock (Flow >= 1.0 L/mnt) OFF
+OR M11                             # [Step  887] Paralel OR: atau Tahan Otomatis Hidroponik ON
+ORI M174                           # [Step  888] Paralel OR NOT: atau Sensor pH Valid OFF
+RST M175                           # [Step  889] Reset (OFF / nolkan) M175
+RST M176                           # [Step  890] Reset (OFF / nolkan) M176
+
+# Physical Output Y002 (pH Up) - preserves M12 manual, M11 inhibit, Y003 interlock
+LD M10                             # [Step  891] Mulai cabang: jika Master Enable Hidroponik ON
+LD M175                            # [Step  892] Mulai cabang: jika M175 ON
+AND M150                           # [Step  893] Seri AND: Flow Interlock (Flow >= 1.0 L/mnt) harus ON
+ANI Y003                           # [Step  894] Seri AND NOT: Pompa pH Down harus OFF
+ANI M11                            # [Step  895] Seri AND NOT: Tahan Otomatis Hidroponik harus OFF
+OR M12                             # [Step  896] Paralel OR: atau Manual pH Up ON
+ANB                                # [Step  897] Gabung seri dua blok paralel (ANB)
+OUT Y002                           # [Step  898] Keluarkan output ke Pompa pH Up
+
+# Physical Output Y003 (pH Down) - preserves M13 manual, M11 inhibit, Y002 interlock
+LD M10                             # [Step  899] Mulai cabang: jika Master Enable Hidroponik ON
+LD M176                            # [Step  900] Mulai cabang: jika M176 ON
+AND M150                           # [Step  901] Seri AND: Flow Interlock (Flow >= 1.0 L/mnt) harus ON
+ANI Y002                           # [Step  902] Seri AND NOT: Pompa pH Up harus OFF
+ANI M11                            # [Step  903] Seri AND NOT: Tahan Otomatis Hidroponik harus OFF
+OR M13                             # [Step  904] Paralel OR: atau Manual pH Down ON
+ANB                                # [Step  905] Gabung seri dua blok paralel (ANB)
+OUT Y003                           # [Step  906] Keluarkan output ke Pompa pH Down
+
+
+# ==============================================================================
+# [Step 907..1520] 4. RS485-2 Modbus RTU (EC/TDS -> D950..D953, D960) & Time-Proportional PID AB Mix (Y000)
+# ==============================================================================
+LD M8002                           # [Step  907] Mulai cabang: jika First Scan Pulse ON
+OR M3                              # [Step  908] Paralel OR: atau M3 ON
+MPS                                # [Step  909] Simpan status logika cabang ke stack (MPS)
+ANI M3                             # [Step  910] Seri AND NOT: M3 harus OFF
+MOV H3081 D8420                    # [Step  911] Salin nilai 16-bit H3081 -> D8420
+MPP                                # [Step  916] Ambil & hapus status logika dari stack (MPP)
+MOV K0 D8421                       # [Step  917] Salin nilai 16-bit K0 -> D8421
+MOV K3 D8432                       # [Step  922] Salin nilai 16-bit K3 -> D8432
+MOV K20 D8429                      # [Step  927] Salin nilai 16-bit K20 -> D8429
+MOV K300 D8431                     # [Step  932] Salin nilai 16-bit K300 -> D8431
+RST M8430                          # [Step  937] Reset (OFF / nolkan) M8430
+
+LDP M8013                          # [Step  939] Mulai cabang: saat sisi naik (rising edge) Clock Pulse 1 detik
+SET M30                            # [Step  941] Kunci (latch ON) M30
+LD M30                             # [Step  942] Mulai cabang: jika M30 ON
+SET M8410                          # [Step  943] Kunci (latch ON) M8410
+ADPRW K1 H0003 H0000 K4 D950       # [Step  945] Modbus RTU Slave K1 Func H0003 Reg H0000 Len K4 -> Raw Modbus EC/TDS
+SUB D950 K125 D960                 # [Step  956] Kurang integer: Raw Modbus EC/TDS - K125 -> Nilai TDS (ppm)
+LD M30                             # [Step  963] Mulai cabang: jika M30 ON
+AND M8029                          # [Step  964] Seri AND: Instruction Execution Complete harus ON
+RST M8410                          # [Step  965] Reset (OFF / nolkan) M8410
+RST M30                            # [Step  967] Reset (OFF / nolkan) M30
+
+# Initialize TDS Min/Max defaults on first scan if <= 0 (D1300=1100, D1301=1500)
+LD M8002                           # [Step  968] Mulai cabang: jika First Scan Pulse ON
+AND<= D1300 K0                     # [Step  969] Cek TDS Min (Web/PLC) <= K0
+MOV K1100 D1300                    # [Step  974] Salin nilai 16-bit K1100 -> TDS Min (Web/PLC)
+LD M8002                           # [Step  979] Mulai cabang: jika First Scan Pulse ON
+AND<= D1301 K0                     # [Step  980] Cek TDS Max (Web/PLC) <= K0
+MOV K1500 D1301                    # [Step  985] Salin nilai 16-bit K1500 -> TDS Max (Web/PLC)
+
+# Compute TDS PID setpoint D1200 = (D1300 + D1301) / 2.0 & status flags M900..M912
+LD M10                             # [Step  990] Mulai cabang: jika Master Enable Hidroponik ON
+ADD D1300 D1301 D1302              # [Step  991] Tambah integer: TDS Min (Web/PLC) + TDS Max (Web/PLC) -> D1302
+FLT D1302 D1304                    # [Step  998] Konversi integer D1302 -> float32 D1304
+EDIV D1304 E2.0 D1200              # [Step 1003] Bagi float32: D1304 / E2.0 -> Setpoint PID TDS
+CMP D960 D1300 M900                # [Step 1016] Bandingkan integer Nilai TDS (ppm) vs TDS Min (Web/PLC) -> flag M900..+2
+CMP D960 D1301 M910                # [Step 1023] Bandingkan integer Nilai TDS (ppm) vs TDS Max (Web/PLC) -> flag M910..+2
+
+# Initialize TDS PID tuning defaults on first scan if deadband (D1208) == 0.0
+LD M8002                           # [Step 1030] Mulai cabang: jika First Scan Pulse ON
+ECMP D1208 E0.0 M204               # [Step 1031] Bandingkan float32 D1208 vs E0.0 -> flag M204..+2
+LD M8002                           # [Step 1044] Mulai cabang: jika First Scan Pulse ON
+AND M205                           # [Step 1045] Seri AND: M205 harus ON
+EMOV E0.04 D1202                   # [Step 1046] Salin float32 E0.04 -> D1202
+EMOV E0.005 D1204                  # [Step 1055] Salin float32 E0.005 -> D1204
+EMOV E0.02 D1206                   # [Step 1064] Salin float32 E0.02 -> D1206
+EMOV E30.0 D1208                   # [Step 1073] Salin float32 E30.0 -> D1208
+EMOV E0.5 D1210                    # [Step 1082] Salin float32 E0.5 -> D1210
+EMOV E8.0 D1212                    # [Step 1091] Salin float32 E8.0 -> D1212
+EMOV E3.0 D1214                    # [Step 1100] Salin float32 E3.0 -> D1214
+EMOV E0.0 D1224                    # [Step 1109] Salin float32 E0.0 -> D1224
+RST M210                           # [Step 1118] Reset (OFF / nolkan) M210
+
+# TDS Sensor Glitch Guard: M154 = ON only when 100 <= D960 <= 3000
+LD M10                             # [Step 1119] Mulai cabang: jika Master Enable Hidroponik ON
+AND>= D960 K100                    # [Step 1120] Cek Nilai TDS (ppm) >= K100
+AND<= D960 K3000                   # [Step 1125] Cek Nilai TDS (ppm) <= K3000
+OUT M154                           # [Step 1130] Keluarkan output ke Sensor TDS Valid
+
+# Initialize TDS prev_pv (D1226) on first valid reading
+LD M10                             # [Step 1131] Mulai cabang: jika Master Enable Hidroponik ON
+AND M154                           # [Step 1132] Seri AND: Sensor TDS Valid harus ON
+ANI M210                           # [Step 1133] Seri AND NOT: M210 harus OFF
+FLT D960 D1226                     # [Step 1134] Konversi integer Nilai TDS (ppm) -> float32 D1226
+SET M210                           # [Step 1139] Kunci (latch ON) M210
+
+# TDS PID Cycle Timer: T11 = 30.0s (K300) self-resetting
+LD M10                             # [Step 1140] Mulai cabang: jika Master Enable Hidroponik ON
+AND M150                           # [Step 1141] Seri AND: Flow Interlock (Flow >= 1.0 L/mnt) harus ON
+ANI M11                            # [Step 1142] Seri AND NOT: Tahan Otomatis Hidroponik harus OFF
+ANI T11                            # [Step 1143] Seri AND NOT: T11 harus OFF
+OUT T11 K300                       # [Step 1144] Jalankan Timer/Counter T11 dengan preset K300
+
+# Every 30s (LDP T11): run Time-Proportional PID TDS calculation
+LD M10                             # [Step 1147] Mulai cabang: jika Master Enable Hidroponik ON
+AND M150                           # [Step 1148] Seri AND: Flow Interlock (Flow >= 1.0 L/mnt) harus ON
+ANI M11                            # [Step 1149] Seri AND NOT: Tahan Otomatis Hidroponik harus OFF
+AND M154                           # [Step 1150] Seri AND: Sensor TDS Valid harus ON
+ANDP T11                           # [Step 1151] Seri pulsa naik (1 scan): T11
+FLT D960 D1220                     # [Step 1153] Konversi integer Nilai TDS (ppm) -> float32 D1220
+ESUB D1200 D1220 D1222             # [Step 1158] Kurang float32: Setpoint PID TDS - D1220 -> D1222
+ECMP D1222 D1208 M156              # [Step 1171] Bandingkan float32 D1222 vs D1208 -> flag M156..+2
+
+# If err <= +deadband (TDS >= 1270): zero output & reset integral
+LD M10                             # [Step 1184] Mulai cabang: jika Master Enable Hidroponik ON
+AND M150                           # [Step 1185] Seri AND: Flow Interlock (Flow >= 1.0 L/mnt) harus ON
+ANI M11                            # [Step 1186] Seri AND NOT: Tahan Otomatis Hidroponik harus OFF
+AND M154                           # [Step 1187] Seri AND: Sensor TDS Valid harus ON
+ANDP T11                           # [Step 1188] Seri pulsa naik (1 scan): T11
+ANI M156                           # [Step 1190] Seri AND NOT: M156 harus OFF
+EMOV E0.0 D1224                    # [Step 1191] Salin float32 E0.0 -> D1224
+EMOV E0.0 D1228                    # [Step 1200] Salin float32 E0.0 -> D1228
+
+# If err > +deadband (TDS < 1270): compute P + I - Kd*(pv - prev_pv)
+LD M10                             # [Step 1209] Mulai cabang: jika Master Enable Hidroponik ON
+AND M150                           # [Step 1210] Seri AND: Flow Interlock (Flow >= 1.0 L/mnt) harus ON
+ANI M11                            # [Step 1211] Seri AND NOT: Tahan Otomatis Hidroponik harus OFF
+AND M154                           # [Step 1212] Seri AND: Sensor TDS Valid harus ON
+ANDP T11                           # [Step 1213] Seri pulsa naik (1 scan): T11
+AND M156                           # [Step 1215] Seri AND: M156 harus ON
+EMUL D1204 D1222 D1234             # [Step 1216] Kali float32: D1204 * D1222 -> D1234
+EADD D1224 D1234 D1224             # [Step 1229] Tambah float32: D1224 + D1234 -> D1224
+ECMP D1224 D1214 M159              # [Step 1242] Bandingkan float32 D1224 vs D1214 -> flag M159..+2
+ECMP D1224 E0.0 M162               # [Step 1255] Bandingkan float32 D1224 vs E0.0 -> flag M162..+2
+LD M10                             # [Step 1268] Mulai cabang: jika Master Enable Hidroponik ON
+AND M150                           # [Step 1269] Seri AND: Flow Interlock (Flow >= 1.0 L/mnt) harus ON
+ANI M11                            # [Step 1270] Seri AND NOT: Tahan Otomatis Hidroponik harus OFF
+AND M154                           # [Step 1271] Seri AND: Sensor TDS Valid harus ON
+ANDP T11                           # [Step 1272] Seri pulsa naik (1 scan): T11
+AND M156                           # [Step 1274] Seri AND: M156 harus ON
+AND M159                           # [Step 1275] Seri AND: M159 harus ON
+EMOV D1214 D1224                   # [Step 1276] Salin float32 D1214 -> D1224
+LD M10                             # [Step 1285] Mulai cabang: jika Master Enable Hidroponik ON
+AND M150                           # [Step 1286] Seri AND: Flow Interlock (Flow >= 1.0 L/mnt) harus ON
+ANI M11                            # [Step 1287] Seri AND NOT: Tahan Otomatis Hidroponik harus OFF
+AND M154                           # [Step 1288] Seri AND: Sensor TDS Valid harus ON
+ANDP T11                           # [Step 1289] Seri pulsa naik (1 scan): T11
+AND M156                           # [Step 1291] Seri AND: M156 harus ON
+AND M164                           # [Step 1292] Seri AND: M164 harus ON
+EMOV E0.0 D1224                    # [Step 1293] Salin float32 E0.0 -> D1224
+
+LD M10                             # [Step 1302] Mulai cabang: jika Master Enable Hidroponik ON
+AND M150                           # [Step 1303] Seri AND: Flow Interlock (Flow >= 1.0 L/mnt) harus ON
+ANI M11                            # [Step 1304] Seri AND NOT: Tahan Otomatis Hidroponik harus OFF
+AND M154                           # [Step 1305] Seri AND: Sensor TDS Valid harus ON
+ANDP T11                           # [Step 1306] Seri pulsa naik (1 scan): T11
+AND M156                           # [Step 1308] Seri AND: M156 harus ON
+EMUL D1202 D1222 D1234             # [Step 1309] Kali float32: D1202 * D1222 -> D1234
+EADD D1234 D1224 D1234             # [Step 1322] Tambah float32: D1234 + D1224 -> D1234
+ESUB D1220 D1226 D1236             # [Step 1335] Kurang float32: D1220 - D1226 -> D1236
+EMUL D1206 D1236 D1236             # [Step 1348] Kali float32: D1206 * D1236 -> D1236
+ESUB D1234 D1236 D1228             # [Step 1361] Kurang float32: D1234 - D1236 -> D1228
+
+# Update prev_pv (D1226) and clamp u_sec (D1228) to 0 or [T_min .. T_max]
+LD M10                             # [Step 1374] Mulai cabang: jika Master Enable Hidroponik ON
+AND M150                           # [Step 1375] Seri AND: Flow Interlock (Flow >= 1.0 L/mnt) harus ON
+ANI M11                            # [Step 1376] Seri AND NOT: Tahan Otomatis Hidroponik harus OFF
+AND M154                           # [Step 1377] Seri AND: Sensor TDS Valid harus ON
+ANDP T11                           # [Step 1378] Seri pulsa naik (1 scan): T11
+EMOV D1220 D1226                   # [Step 1380] Salin float32 D1220 -> D1226
+ECMP D1228 D1210 M165              # [Step 1389] Bandingkan float32 D1228 vs D1210 -> flag M165..+2
+ECMP D1228 D1212 M168              # [Step 1402] Bandingkan float32 D1228 vs D1212 -> flag M168..+2
+LD M10                             # [Step 1415] Mulai cabang: jika Master Enable Hidroponik ON
+AND M150                           # [Step 1416] Seri AND: Flow Interlock (Flow >= 1.0 L/mnt) harus ON
+ANI M11                            # [Step 1417] Seri AND NOT: Tahan Otomatis Hidroponik harus OFF
+AND M154                           # [Step 1418] Seri AND: Sensor TDS Valid harus ON
+ANDP T11                           # [Step 1419] Seri pulsa naik (1 scan): T11
+AND M167                           # [Step 1421] Seri AND: M167 harus ON
+EMOV E0.0 D1228                    # [Step 1422] Salin float32 E0.0 -> D1228
+LD M10                             # [Step 1431] Mulai cabang: jika Master Enable Hidroponik ON
+AND M150                           # [Step 1432] Seri AND: Flow Interlock (Flow >= 1.0 L/mnt) harus ON
+ANI M11                            # [Step 1433] Seri AND NOT: Tahan Otomatis Hidroponik harus OFF
+AND M154                           # [Step 1434] Seri AND: Sensor TDS Valid harus ON
+ANDP T11                           # [Step 1435] Seri pulsa naik (1 scan): T11
+AND M168                           # [Step 1437] Seri AND: M168 harus ON
+EMOV D1212 D1228                   # [Step 1438] Salin float32 D1212 -> D1228
+
+# Convert u_sec -> D1232 (100ms units) and trigger AB Mix dose latch M155
+LD M10                             # [Step 1447] Mulai cabang: jika Master Enable Hidroponik ON
+AND M150                           # [Step 1448] Seri AND: Flow Interlock (Flow >= 1.0 L/mnt) harus ON
+ANI M11                            # [Step 1449] Seri AND NOT: Tahan Otomatis Hidroponik harus OFF
+AND M154                           # [Step 1450] Seri AND: Sensor TDS Valid harus ON
+ANDP T11                           # [Step 1451] Seri pulsa naik (1 scan): T11
+EMUL D1228 E10.0 D1230             # [Step 1453] Kali float32: D1228 * E10.0 -> D1230
+INT D1230 D1232                    # [Step 1466] Konversi float32 D1230 -> integer D1232
+LIMIT K0 K80 D1232 D1232           # [Step 1471] Batasi nilai D1232 di rentang [K0..K80] -> D1232
+LD M10                             # [Step 1480] Mulai cabang: jika Master Enable Hidroponik ON
+AND M150                           # [Step 1481] Seri AND: Flow Interlock (Flow >= 1.0 L/mnt) harus ON
+ANI M11                            # [Step 1482] Seri AND NOT: Tahan Otomatis Hidroponik harus OFF
+AND M154                           # [Step 1483] Seri AND: Sensor TDS Valid harus ON
+ANDP T11                           # [Step 1484] Seri pulsa naik (1 scan): T11
+AND>= D1232 K5                     # [Step 1486] Cek D1232 >= K5
+SET M155                           # [Step 1491] Kunci (latch ON) Latch Dosis AB Mix
+
+# Variable pulse duration timer T10 (AB Mix)
+LD M10                             # [Step 1492] Mulai cabang: jika Master Enable Hidroponik ON
+AND M150                           # [Step 1493] Seri AND: Flow Interlock (Flow >= 1.0 L/mnt) harus ON
+ANI M11                            # [Step 1494] Seri AND NOT: Tahan Otomatis Hidroponik harus OFF
+AND M155                           # [Step 1495] Seri AND: Latch Dosis AB Mix harus ON
+OUT T10 D1232                      # [Step 1496] Jalankan Timer/Counter T10 dengan preset D1232
+LD T10                             # [Step 1499] Mulai cabang: jika T10 ON
+RST M155                           # [Step 1500] Reset (OFF / nolkan) Latch Dosis AB Mix
+
+# Safety reset of AB Mix auto latch if disabled, no flow, inhibited, or sensor glitch
+LDI M10                            # [Step 1501] Mulai cabang: jika Master Enable Hidroponik OFF
+ORI M150                           # [Step 1502] Paralel OR NOT: atau Flow Interlock (Flow >= 1.0 L/mnt) OFF
+OR M11                             # [Step 1503] Paralel OR: atau Tahan Otomatis Hidroponik ON
+ORI M154                           # [Step 1504] Paralel OR NOT: atau Sensor TDS Valid OFF
+RST M155                           # [Step 1505] Reset (OFF / nolkan) Latch Dosis AB Mix
+
+# Physical Output Y000 (AB Mix) - preserves M14 manual & M11 inhibit
+LD M10                             # [Step 1506] Mulai cabang: jika Master Enable Hidroponik ON
+LD M155                            # [Step 1507] Mulai cabang: jika Latch Dosis AB Mix ON
+AND M150                           # [Step 1508] Seri AND: Flow Interlock (Flow >= 1.0 L/mnt) harus ON
+ANI M11                            # [Step 1509] Seri AND NOT: Tahan Otomatis Hidroponik harus OFF
+OR M14                             # [Step 1510] Paralel OR: atau Manual AB Mix ON
+ANB                                # [Step 1511] Gabung seri dua blok paralel (ANB)
+OUT Y000                           # [Step 1512] Keluarkan output ke Pompa AB Mix
+
+# Physical Output Y004 (Water Valve) - EC > 1500 dilution OR float switch X002 OR manual M16
+LD M10                             # [Step 1513] Mulai cabang: jika Master Enable Hidroponik ON
+LD M910                            # [Step 1514] Mulai cabang: jika M910 ON
+AND M154                           # [Step 1515] Seri AND: Sensor TDS Valid harus ON
+OR X002                            # [Step 1516] Paralel OR: atau Float Switch Tandon ON
+OR M16                             # [Step 1517] Paralel OR: atau Manual Katup Pengenceran ON
+ANB                                # [Step 1518] Gabung seri dua blok paralel (ANB)
+ANI M11                            # [Step 1519] Seri AND NOT: Tahan Otomatis Hidroponik harus OFF
+OUT Y004                           # [Step 1520] Keluarkan output ke Katup Air / Pengenceran
+
+
+# ==============================================================================
+# [Step 1521..1613] 5. Water Temperature Sensor (Ch2 -> D1000 -> D1040)
+# ==============================================================================
+LD M10                             # [Step 1521] Mulai cabang: jika Master Enable Hidroponik ON
+ANDP M8011                         # [Step 1522] Seri pulsa naik (1 scan): Clock Pulse 10ms
+RD3A K2 D0 D1000                   # [Step 1524] Baca modul analog Ch K2 -> Raw ADC Suhu Air
+FLT D1000 D1020                    # [Step 1531] Konversi integer Raw ADC Suhu Air -> float32 D1020
+ESUB D1020 D1022 D1024             # [Step 1536] Kurang float32: D1020 - D1022 -> D1024
+ESUB D1026 D1028 D1030             # [Step 1549] Kurang float32: D1026 - D1028 -> D1030
+ESUB D1032 D1022 D1034             # [Step 1562] Kurang float32: D1032 - D1022 -> D1034
+EMUL D1024 D1030 D1036             # [Step 1575] Kali float32: D1024 * D1030 -> D1036
+EDIV D1036 D1034 D1038             # [Step 1588] Bagi float32: D1036 / D1034 -> D1038
+EADD D1038 D1028 D1040             # [Step 1601] Tambah float32: D1038 + D1028 -> Suhu Air Terkalibrasi
+
+
+# ==============================================================================
+# [Step 1614..2155] 6. Flow Sensor (C235 on X000 -> D1100/D1110/D1115) & Auto-Priming PI Circulation Control
+# ==============================================================================
+LD M10                             # [Step 1614] Mulai cabang: jika Master Enable Hidroponik ON
+OUT C235 K999999                   # [Step 1615] Jalankan Timer/Counter C235 dengan preset K999999
+
+LD M8002                           # [Step 1620] Mulai cabang: jika First Scan Pulse ON
+ECMP D1160 E0.0 M147               # [Step 1621] Bandingkan float32 Setpoint Target Debit Air vs E0.0 -> flag M147..+2
+LD M8002                           # [Step 1634] Mulai cabang: jika First Scan Pulse ON
+AND M148                           # [Step 1635] Seri AND: M148 harus ON
+EMOV E1.5 D1160                    # [Step 1636] Salin float32 E1.5 -> Setpoint Target Debit Air
+EMOV E120.0 D1162                  # [Step 1645] Salin float32 E120.0 -> D1162
+EMOV E35.0 D1164                   # [Step 1654] Salin float32 E35.0 -> D1164
+EMOV E3000.0 D1166                 # [Step 1663] Salin float32 E3000.0 -> D1166
+EMOV E0.05 D1168                   # [Step 1672] Salin float32 E0.05 -> D1168
+EMOV E1500.0 D1170                 # [Step 1681] Salin float32 E1500.0 -> D1170
+EMOV E3600.0 D1172                 # [Step 1690] Salin float32 E3600.0 -> D1172
+
+LD M8002                           # [Step 1699] Mulai cabang: jika First Scan Pulse ON
+ORP M10                            # [Step 1700] Paralel pulsa naik: Master Enable Hidroponik
+AND M10                            # [Step 1702] Seri AND: Master Enable Hidroponik harus ON
+ANI M130                           # [Step 1703] Seri AND NOT: M130 harus OFF
+SET M131                           # [Step 1704] Kunci (latch ON) M131
+EMOV D1166 D1156                   # [Step 1705] Salin float32 D1166 -> D1156
+EMOV E0.0 D1150                    # [Step 1714] Salin float32 E0.0 -> Debit Air Terfilter
+EMOV E0.0 D1154                    # [Step 1723] Salin float32 E0.0 -> D1154
+INT D1156 D1180                    # [Step 1732] Konversi float32 D1156 -> integer D1180
+LIMIT K0 K4095 D1180 D1140         # [Step 1737] Batasi nilai D1180 di rentang [K0..K4095] -> Output DAC Pompa Sirkulasi
+
+LD M10                             # [Step 1746] Mulai cabang: jika Master Enable Hidroponik ON
+AND M131                           # [Step 1747] Seri AND: M131 harus ON
+ANI M130                           # [Step 1748] Seri AND NOT: M130 harus OFF
+OUT T40 K150                       # [Step 1749] Jalankan Timer/Counter T40 dengan preset K150
+
+LD M10                             # [Step 1752] Mulai cabang: jika Master Enable Hidroponik ON
+ANDP M8013                         # [Step 1753] Seri pulsa naik (1 scan): Clock Pulse 1 detik
+DMOV C235 D1100                    # [Step 1755] Salin nilai 32-bit High-Speed Counter Flow X000 -> Pulse Flow/detik
+FLT D1100 D1105                    # [Step 1764] Konversi integer Pulse Flow/detik -> float32 D1105
+EDIV D1105 E7.5 D1110              # [Step 1769] Bagi float32: D1105 / E7.5 -> D1110
+EMOV D1110 D1115                   # [Step 1782] Salin float32 D1110 -> Debit Air Instan (L/mnt)
+RST C235                           # [Step 1791] Reset (OFF / nolkan) High-Speed Counter Flow X000
+
+LD M10                             # [Step 1793] Mulai cabang: jika Master Enable Hidroponik ON
+AND M131                           # [Step 1794] Seri AND: M131 harus ON
+ANI M130                           # [Step 1795] Seri AND NOT: M130 harus OFF
+ANDP M8013                         # [Step 1796] Seri pulsa naik (1 scan): Clock Pulse 1 detik
+ECMP D1115 E0.25 M132              # [Step 1798] Bandingkan float32 Debit Air Instan (L/mnt) vs E0.25 -> flag M132..+2
+LD M132                            # [Step 1811] Mulai cabang: jika M132 ON
+OR T40                             # [Step 1812] Paralel OR: atau T40 ON
+ANB                                # [Step 1813] Gabung seri dua blok paralel (ANB)
+RST M131                           # [Step 1814] Reset (OFF / nolkan) M131
+EMOV D1115 D1150                   # [Step 1815] Salin float32 Debit Air Instan (L/mnt) -> Debit Air Terfilter
+ESUB D1160 D1150 D1154             # [Step 1824] Kurang float32: Setpoint Target Debit Air - Debit Air Terfilter -> D1154
+
+LD M10                             # [Step 1837] Mulai cabang: jika Master Enable Hidroponik ON
+AND M131                           # [Step 1838] Seri AND: M131 harus ON
+ANI M130                           # [Step 1839] Seri AND NOT: M130 harus OFF
+EMOV D1166 D1156                   # [Step 1840] Salin float32 D1166 -> D1156
+INT D1156 D1180                    # [Step 1849] Konversi float32 D1156 -> integer D1180
+LIMIT K0 K4095 D1180 D1140         # [Step 1854] Batasi nilai D1180 di rentang [K0..K4095] -> Output DAC Pompa Sirkulasi
+
+LD M10                             # [Step 1863] Mulai cabang: jika Master Enable Hidroponik ON
+ANI M130                           # [Step 1864] Seri AND NOT: M130 harus OFF
+ANI M131                           # [Step 1865] Seri AND NOT: M131 harus OFF
+ANDP M8013                         # [Step 1866] Seri pulsa naik (1 scan): Clock Pulse 1 detik
+EMUL D1150 E0.65 D1174             # [Step 1868] Kali float32: Debit Air Terfilter * E0.65 -> D1174
+EMUL D1115 E0.35 D1176             # [Step 1881] Kali float32: Debit Air Instan (L/mnt) * E0.35 -> D1176
+EADD D1174 D1176 D1150             # [Step 1894] Tambah float32: D1174 + D1176 -> Debit Air Terfilter
+ESUB D1160 D1150 D1152             # [Step 1907] Kurang float32: Setpoint Target Debit Air - Debit Air Terfilter -> D1152
+ECMP D1152 D1168 M135              # [Step 1920] Bandingkan float32 D1152 vs D1168 -> flag M135..+2
+EMUL D1168 E-1.0 D1178             # [Step 1933] Kali float32: D1168 * E-1.0 -> D1178
+ECMP D1152 D1178 M138              # [Step 1946] Bandingkan float32 D1152 vs D1178 -> flag M138..+2
+
+LD M10                             # [Step 1959] Mulai cabang: jika Master Enable Hidroponik ON
+ANI M130                           # [Step 1960] Seri AND NOT: M130 harus OFF
+ANI M131                           # [Step 1961] Seri AND NOT: M131 harus OFF
+ANDP M8013                         # [Step 1962] Seri pulsa naik (1 scan): Clock Pulse 1 detik
+LD M135                            # [Step 1964] Mulai cabang: jika M135 ON
+OR M140                            # [Step 1965] Paralel OR: atau M140 ON
+ANB                                # [Step 1966] Gabung seri dua blok paralel (ANB)
+ESUB D1152 D1154 D1174             # [Step 1967] Kurang float32: D1152 - D1154 -> D1174
+EMUL D1162 D1174 D1176             # [Step 1980] Kali float32: D1162 * D1174 -> D1176
+EMUL D1164 D1152 D1174             # [Step 1993] Kali float32: D1164 * D1152 -> D1174
+EADD D1176 D1174 D1158             # [Step 2006] Tambah float32: D1176 + D1174 -> D1158
+EADD D1156 D1158 D1156             # [Step 2019] Tambah float32: D1156 + D1158 -> D1156
+
+LD M10                             # [Step 2032] Mulai cabang: jika Master Enable Hidroponik ON
+ANI M130                           # [Step 2033] Seri AND NOT: M130 harus OFF
+ANI M131                           # [Step 2034] Seri AND NOT: M131 harus OFF
+ANDP M8013                         # [Step 2035] Seri pulsa naik (1 scan): Clock Pulse 1 detik
+ECMP D1156 D1170 M141              # [Step 2037] Bandingkan float32 D1156 vs D1170 -> flag M141..+2
+ECMP D1156 D1172 M144              # [Step 2050] Bandingkan float32 D1156 vs D1172 -> flag M144..+2
+LD M10                             # [Step 2063] Mulai cabang: jika Master Enable Hidroponik ON
+ANI M130                           # [Step 2064] Seri AND NOT: M130 harus OFF
+ANI M131                           # [Step 2065] Seri AND NOT: M131 harus OFF
+ANDP M8013                         # [Step 2066] Seri pulsa naik (1 scan): Clock Pulse 1 detik
+AND M143                           # [Step 2068] Seri AND: M143 harus ON
+EMOV D1170 D1156                   # [Step 2069] Salin float32 D1170 -> D1156
+LD M10                             # [Step 2078] Mulai cabang: jika Master Enable Hidroponik ON
+ANI M130                           # [Step 2079] Seri AND NOT: M130 harus OFF
+ANI M131                           # [Step 2080] Seri AND NOT: M131 harus OFF
+ANDP M8013                         # [Step 2081] Seri pulsa naik (1 scan): Clock Pulse 1 detik
+AND M144                           # [Step 2083] Seri AND: M144 harus ON
+EMOV D1172 D1156                   # [Step 2084] Salin float32 D1172 -> D1156
+LD M10                             # [Step 2093] Mulai cabang: jika Master Enable Hidroponik ON
+ANI M130                           # [Step 2094] Seri AND NOT: M130 harus OFF
+ANI M131                           # [Step 2095] Seri AND NOT: M131 harus OFF
+ANDP M8013                         # [Step 2096] Seri pulsa naik (1 scan): Clock Pulse 1 detik
+EMOV D1152 D1154                   # [Step 2098] Salin float32 D1152 -> D1154
+INT D1156 D1180                    # [Step 2107] Konversi float32 D1156 -> integer D1180
+LIMIT K0 K4095 D1180 D1140         # [Step 2112] Batasi nilai D1180 di rentang [K0..K4095] -> Output DAC Pompa Sirkulasi
+
+LD M10                             # [Step 2121] Mulai cabang: jika Master Enable Hidroponik ON
+AND M130                           # [Step 2122] Seri AND: M130 harus ON
+RST M131                           # [Step 2123] Reset (OFF / nolkan) M131
+FLT D1140 D1156                    # [Step 2124] Konversi integer Output DAC Pompa Sirkulasi -> float32 D1156
+
+LDI M10                            # [Step 2129] Mulai cabang: jika Master Enable Hidroponik OFF
+ANI M130                           # [Step 2130] Seri AND NOT: M130 harus OFF
+RST M131                           # [Step 2131] Reset (OFF / nolkan) M131
+MOV K0 D1140                       # [Step 2132] Salin nilai 16-bit K0 -> Output DAC Pompa Sirkulasi
+EMOV E0.0 D1156                    # [Step 2137] Salin float32 E0.0 -> D1156
+
+LD M8011                           # [Step 2146] Mulai cabang: jika Clock Pulse 10ms ON
+ANI M17                            # [Step 2147] Seri AND NOT: M17 harus OFF
+WR3A K0 D0 D1140                   # [Step 2148] Tulis modul analog DAC Ch K0 <- Output DAC Pompa Sirkulasi
+OUT M18                            # [Step 2155] Keluarkan output ke M18
+
+
+# ==============================================================================
+# [Step 2156..2269] 7. RS485-1 Modbus RTU (Clean Sequential Polling M120..M123)
+# ==============================================================================
+LD M8002                           # [Step 2156] Mulai cabang: jika First Scan Pulse ON
+OR M2                              # [Step 2157] Paralel OR: atau M2 ON
+ANI M2                             # [Step 2158] Seri AND NOT: M2 harus OFF
+MOV H3071 D8400                    # [Step 2159] Salin nilai 16-bit H3071 -> D8400
+MOV K0 D8401                       # [Step 2164] Salin nilai 16-bit K0 -> D8401
+MOV K3 D8412                       # [Step 2169] Salin nilai 16-bit K3 -> D8412
+MOV K20 D8409                      # [Step 2174] Salin nilai 16-bit K20 -> D8409
+MOV K300 D8411                     # [Step 2179] Salin nilai 16-bit K300 -> D8411
+RST M8410                          # [Step 2184] Reset (OFF / nolkan) M8410
+
+LDI M120                           # [Step 2186] Mulai cabang: jika M120 OFF
+ANI M121                           # [Step 2187] Seri AND NOT: M121 harus OFF
+ANI M122                           # [Step 2188] Seri AND NOT: M122 harus OFF
+ANI M123                           # [Step 2189] Seri AND NOT: M123 harus OFF
+SET M120                           # [Step 2190] Kunci (latch ON) M120
+
+LD M120                            # [Step 2191] Mulai cabang: jika M120 ON
+ADPRW K1 H0003 H0004 K1 D200       # [Step 2192] Modbus RTU Slave K1 Func H0003 Reg H0004 Len K1 -> D200
+AND M8029                          # [Step 2203] Seri AND: Instruction Execution Complete harus ON
+RST M120                           # [Step 2204] Reset (OFF / nolkan) M120
+RST M2                             # [Step 2205] Reset (OFF / nolkan) M2
+SET M121                           # [Step 2206] Kunci (latch ON) M121
+
+LD M121                            # [Step 2207] Mulai cabang: jika M121 ON
+ADPRW K1 H0003 H0005 K1 D202       # [Step 2208] Modbus RTU Slave K1 Func H0003 Reg H0005 Len K1 -> D202
+AND M8029                          # [Step 2219] Seri AND: Instruction Execution Complete harus ON
+RST M121                           # [Step 2220] Reset (OFF / nolkan) M121
+SET M122                           # [Step 2221] Kunci (latch ON) M122
+
+LD M122                            # [Step 2222] Mulai cabang: jika M122 ON
+ADPRW K1 H0003 H0006 K1 D204       # [Step 2223] Modbus RTU Slave K1 Func H0003 Reg H0006 Len K1 -> D204
+AND M8029                          # [Step 2234] Seri AND: Instruction Execution Complete harus ON
+RST M122                           # [Step 2235] Reset (OFF / nolkan) M122
+SET M123                           # [Step 2236] Kunci (latch ON) M123
+
+LD M123                            # [Step 2237] Mulai cabang: jika M123 ON
+ADPRW K1 H0003 H0003 K1 D250       # [Step 2238] Modbus RTU Slave K1 Func H0003 Reg H0003 Len K1 -> D250
+AND M8029                          # [Step 2249] Seri AND: Instruction Execution Complete harus ON
+RST M123                           # [Step 2250] Reset (OFF / nolkan) M123
+FLT D250 D260                      # [Step 2251] Konversi integer D250 -> float32 D260
+EDIV D260 E10.0 D340               # [Step 2256] Bagi float32: D260 / E10.0 -> D340
+SET M120                           # [Step 2269] Kunci (latch ON) M120
+
+
+# ==============================================================================
+# [Step 2270..2435] 8. Analog Ch3 (D300 -> D350 -> D360)
+# ==============================================================================
+LD M40                             # [Step 2270] Mulai cabang: jika Master Enable Media Tanah ON
+ANDP M8011                         # [Step 2271] Seri pulsa naik (1 scan): Clock Pulse 10ms
+RD3A K3 D0 D300                    # [Step 2273] Baca modul analog Ch K3 -> D300
+FLT D300 D320                      # [Step 2280] Konversi integer D300 -> float32 D320
+ESUB D320 D322 D324                # [Step 2285] Kurang float32: D320 - D322 -> D324
+ESUB D326 D328 D330                # [Step 2298] Kurang float32: D326 - D328 -> D330
+ESUB D332 D322 D334                # [Step 2311] Kurang float32: D332 - D322 -> D334
+EMUL D324 D330 D336                # [Step 2324] Kali float32: D324 * D330 -> D336
+EDIV D336 D334 D338                # [Step 2337] Bagi float32: D336 / D334 -> D338
+EADD D338 D328 D350                # [Step 2350] Tambah float32: D338 + D328 -> D350
+ECMP D350 E5.476 M350              # [Step 2363] Bandingkan float32 D350 vs E5.476 -> flag M350..+2
+
+LD M40                             # [Step 2376] Mulai cabang: jika Master Enable Media Tanah ON
+ANDP M8011                         # [Step 2377] Seri pulsa naik (1 scan): Clock Pulse 10ms
+ANI M350                           # [Step 2379] Seri AND NOT: M350 harus OFF
+EMUL D350 E2.112 D352              # [Step 2380] Kali float32: D350 * E2.112 -> D352
+ESUB D352 E4.697 D360              # [Step 2393] Kurang float32: D352 - E4.697 -> D360
+LD M40                             # [Step 2406] Mulai cabang: jika Master Enable Media Tanah ON
+ANDP M8011                         # [Step 2407] Seri pulsa naik (1 scan): Clock Pulse 10ms
+AND M350                           # [Step 2409] Seri AND: M350 harus ON
+EMUL D350 E0.685 D354              # [Step 2410] Kali float32: D350 * E0.685 -> D354
+EADD D354 E2.112 D360              # [Step 2423] Tambah float32: D354 + E2.112 -> D360
+
+
+# ==============================================================================
+# [Step 2436..2528] 9. Analog Ch4 (D400 -> D440)
+# ==============================================================================
+LD M40                             # [Step 2436] Mulai cabang: jika Master Enable Media Tanah ON
+ANDP M8011                         # [Step 2437] Seri pulsa naik (1 scan): Clock Pulse 10ms
+RD3A K4 D0 D400                    # [Step 2439] Baca modul analog Ch K4 -> D400
+FLT D400 D420                      # [Step 2446] Konversi integer D400 -> float32 D420
+ESUB D420 D422 D424                # [Step 2451] Kurang float32: D420 - D422 -> D424
+ESUB D426 D428 D430                # [Step 2464] Kurang float32: D426 - D428 -> D430
+ESUB D432 D422 D434                # [Step 2477] Kurang float32: D432 - D422 -> D434
+EMUL D424 D430 D436                # [Step 2490] Kali float32: D424 * D430 -> D436
+EDIV D436 D434 D438                # [Step 2503] Bagi float32: D436 / D434 -> D438
+EADD D438 D428 D440                # [Step 2516] Tambah float32: D438 + D428 -> D440
+
+
+# ==============================================================================
+# [Step 2529..2805] 10. Analog Ch5 (D500 -> D540) & Soil Pot 1 (Y005)
+# ==============================================================================
+LD M40                             # [Step 2529] Mulai cabang: jika Master Enable Media Tanah ON
+ANDP M8011                         # [Step 2530] Seri pulsa naik (1 scan): Clock Pulse 10ms
+RD3A K5 D0 D500                    # [Step 2532] Baca modul analog Ch K5 -> D500
+FLT D500 D520                      # [Step 2539] Konversi integer D500 -> float32 D520
+ESUB D520 D522 D524                # [Step 2544] Kurang float32: D520 - D522 -> D524
+ESUB D526 D528 D530                # [Step 2557] Kurang float32: D526 - D528 -> D530
+ESUB D532 D522 D534                # [Step 2570] Kurang float32: D532 - D522 -> D534
+EMUL D524 D530 D536                # [Step 2583] Kali float32: D524 * D530 -> D536
+EDIV D536 D534 D538                # [Step 2596] Bagi float32: D536 / D534 -> D538
+EADD D538 D528 D540                # [Step 2609] Tambah float32: D538 + D528 -> ADC Kelembapan Pot 1
+
+# Initialize Soil Pot 1..3 Dry/Wet ADC thresholds on first scan if == 0.0
+LD M8002                           # [Step 2622] Mulai cabang: jika First Scan Pulse ON
+ECMP D544 E0.0 M504                # [Step 2623] Bandingkan float32 Ambang Kering Pot 1 vs E0.0 -> flag M504..+2
+LD M8002                           # [Step 2636] Mulai cabang: jika First Scan Pulse ON
+AND M505                           # [Step 2637] Seri AND: M505 harus ON
+EMOV E700.0 D544                   # [Step 2638] Salin float32 E700.0 -> Ambang Kering Pot 1
+LD M8002                           # [Step 2647] Mulai cabang: jika First Scan Pulse ON
+ECMP D546 E0.0 M504                # [Step 2648] Bandingkan float32 Ambang Basah Pot 1 vs E0.0 -> flag M504..+2
+LD M8002                           # [Step 2661] Mulai cabang: jika First Scan Pulse ON
+AND M505                           # [Step 2662] Seri AND: M505 harus ON
+EMOV E350.0 D546                   # [Step 2663] Salin float32 E350.0 -> Ambang Basah Pot 1
+
+LD M8002                           # [Step 2672] Mulai cabang: jika First Scan Pulse ON
+ECMP D644 E0.0 M504                # [Step 2673] Bandingkan float32 Ambang Kering Pot 2 vs E0.0 -> flag M504..+2
+LD M8002                           # [Step 2686] Mulai cabang: jika First Scan Pulse ON
+AND M505                           # [Step 2687] Seri AND: M505 harus ON
+EMOV E700.0 D644                   # [Step 2688] Salin float32 E700.0 -> Ambang Kering Pot 2
+LD M8002                           # [Step 2697] Mulai cabang: jika First Scan Pulse ON
+ECMP D646 E0.0 M504                # [Step 2698] Bandingkan float32 Ambang Basah Pot 2 vs E0.0 -> flag M504..+2
+LD M8002                           # [Step 2711] Mulai cabang: jika First Scan Pulse ON
+AND M505                           # [Step 2712] Seri AND: M505 harus ON
+EMOV E350.0 D646                   # [Step 2713] Salin float32 E350.0 -> Ambang Basah Pot 2
+
+LD M8002                           # [Step 2722] Mulai cabang: jika First Scan Pulse ON
+ECMP D744 E0.0 M504                # [Step 2723] Bandingkan float32 Ambang Kering Pot 3 vs E0.0 -> flag M504..+2
+LD M8002                           # [Step 2736] Mulai cabang: jika First Scan Pulse ON
+AND M505                           # [Step 2737] Seri AND: M505 harus ON
+EMOV E700.0 D744                   # [Step 2738] Salin float32 E700.0 -> Ambang Kering Pot 3
+LD M8002                           # [Step 2747] Mulai cabang: jika First Scan Pulse ON
+ECMP D746 E0.0 M504                # [Step 2748] Bandingkan float32 Ambang Basah Pot 3 vs E0.0 -> flag M504..+2
+LD M8002                           # [Step 2761] Mulai cabang: jika First Scan Pulse ON
+AND M505                           # [Step 2762] Seri AND: M505 harus ON
+EMOV E350.0 D746                   # [Step 2763] Salin float32 E350.0 -> Ambang Basah Pot 3
+
+LD M40                             # [Step 2772] Mulai cabang: jika Master Enable Media Tanah ON
+ECMP D540 D544 M500                # [Step 2773] Bandingkan float32 ADC Kelembapan Pot 1 vs Ambang Kering Pot 1 -> flag M500..+2
+ECMP D540 D546 M510                # [Step 2786] Bandingkan float32 ADC Kelembapan Pot 1 vs Ambang Basah Pot 1 -> flag M510..+2
+LD M500                            # [Step 2799] Mulai cabang: jika M500 ON
+OR Y005                            # [Step 2800] Paralel OR: atau Valve Pot 1 ON
+ANI M512                           # [Step 2801] Seri AND NOT: M512 harus OFF
+OR M22                             # [Step 2802] Paralel OR: atau Manual Valve Pot 1 ON
+ANB                                # [Step 2803] Gabung seri dua blok paralel (ANB)
+ANI M21                            # [Step 2804] Seri AND NOT: Stop Semua Penyiraman Tanah harus OFF
+OUT Y005                           # [Step 2805] Keluarkan output ke Valve Pot 1
+
+
+# ==============================================================================
+# [Step 2806..2932] 11. Analog Ch6 (D600 -> D640) & Soil Pot 2 (Y006)
+# ==============================================================================
+LD M40                             # [Step 2806] Mulai cabang: jika Master Enable Media Tanah ON
+ANDP M8011                         # [Step 2807] Seri pulsa naik (1 scan): Clock Pulse 10ms
+RD3A K6 D0 D600                    # [Step 2809] Baca modul analog Ch K6 -> D600
+FLT D600 D620                      # [Step 2816] Konversi integer D600 -> float32 D620
+ESUB D620 D622 D624                # [Step 2821] Kurang float32: D620 - D622 -> D624
+ESUB D626 D628 D630                # [Step 2834] Kurang float32: D626 - D628 -> D630
+ESUB D632 D622 D634                # [Step 2847] Kurang float32: D632 - D622 -> D634
+EMUL D624 D630 D636                # [Step 2860] Kali float32: D624 * D630 -> D636
+EDIV D636 D634 D638                # [Step 2873] Bagi float32: D636 / D634 -> D638
+EADD D638 D628 D640                # [Step 2886] Tambah float32: D638 + D628 -> ADC Kelembapan Pot 2
+
+LD M40                             # [Step 2899] Mulai cabang: jika Master Enable Media Tanah ON
+ECMP D640 D644 M600                # [Step 2900] Bandingkan float32 ADC Kelembapan Pot 2 vs Ambang Kering Pot 2 -> flag M600..+2
+ECMP D640 D646 M610                # [Step 2913] Bandingkan float32 ADC Kelembapan Pot 2 vs Ambang Basah Pot 2 -> flag M610..+2
+LD M600                            # [Step 2926] Mulai cabang: jika M600 ON
+OR Y006                            # [Step 2927] Paralel OR: atau Valve Pot 2 ON
+ANI M612                           # [Step 2928] Seri AND NOT: M612 harus OFF
+OR M23                             # [Step 2929] Paralel OR: atau Manual Valve Pot 2 ON
+ANB                                # [Step 2930] Gabung seri dua blok paralel (ANB)
+ANI M21                            # [Step 2931] Seri AND NOT: Stop Semua Penyiraman Tanah harus OFF
+OUT Y006                           # [Step 2932] Keluarkan output ke Valve Pot 2
+
+
+# ==============================================================================
+# [Step 2933..3059] 12. Analog Ch7 (D700 -> D740) & Soil Pot 3 (Y007)
+# ==============================================================================
+LD M40                             # [Step 2933] Mulai cabang: jika Master Enable Media Tanah ON
+ANDP M8011                         # [Step 2934] Seri pulsa naik (1 scan): Clock Pulse 10ms
+RD3A K7 D0 D700                    # [Step 2936] Baca modul analog Ch K7 -> D700
+FLT D700 D720                      # [Step 2943] Konversi integer D700 -> float32 D720
+ESUB D720 D722 D724                # [Step 2948] Kurang float32: D720 - D722 -> D724
+ESUB D726 D728 D730                # [Step 2961] Kurang float32: D726 - D728 -> D730
+ESUB D732 D722 D734                # [Step 2974] Kurang float32: D732 - D722 -> D734
+EMUL D724 D730 D736                # [Step 2987] Kali float32: D724 * D730 -> D736
+EDIV D736 D734 D738                # [Step 3000] Bagi float32: D736 / D734 -> D738
+EADD D738 D728 D740                # [Step 3013] Tambah float32: D738 + D728 -> ADC Kelembapan Pot 3
+
+LD M40                             # [Step 3026] Mulai cabang: jika Master Enable Media Tanah ON
+ECMP D740 D744 M700                # [Step 3027] Bandingkan float32 ADC Kelembapan Pot 3 vs Ambang Kering Pot 3 -> flag M700..+2
+ECMP D740 D746 M710                # [Step 3040] Bandingkan float32 ADC Kelembapan Pot 3 vs Ambang Basah Pot 3 -> flag M710..+2
+LD M700                            # [Step 3053] Mulai cabang: jika M700 ON
+OR Y007                            # [Step 3054] Paralel OR: atau Valve Pot 3 ON
+ANI M712                           # [Step 3055] Seri AND NOT: M712 harus OFF
+OR M24                             # [Step 3056] Paralel OR: atau Manual Valve Pot 3 ON
+ANB                                # [Step 3057] Gabung seri dua blok paralel (ANB)
+ANI M21                            # [Step 3058] Seri AND NOT: Stop Semua Penyiraman Tanah harus OFF
+OUT Y007                           # [Step 3059] Keluarkan output ke Valve Pot 3
+
+
+# ==============================================================================
+# [Step 3060..3066] 13. Soil Pump (Y010)
+# ==============================================================================
+LD M40                             # [Step 3060] Mulai cabang: jika Master Enable Media Tanah ON
+LD Y005                            # [Step 3061] Mulai cabang: jika Valve Pot 1 ON
+OR Y006                            # [Step 3062] Paralel OR: atau Valve Pot 2 ON
+OR Y007                            # [Step 3063] Paralel OR: atau Valve Pot 3 ON
+ANB                                # [Step 3064] Gabung seri dua blok paralel (ANB)
+ANI M21                            # [Step 3065] Seri AND NOT: Stop Semua Penyiraman Tanah harus OFF
+OUT Y010                           # [Step 3066] Keluarkan output ke Pompa Utama Tanah
+
+
+# ==============================================================================
+# [Step 3067..3155] 14. Grow Light Schedule (Y001: D1320..D1321) + Manual Override (M15=ON, M19=Auto Inhibit)
+# ==============================================================================
+LD M8002                           # [Step 3067] Mulai cabang: jika First Scan Pulse ON
+CMP D1322 K1234 M220               # [Step 3068] Bandingkan integer Flag Init Jadwal Lampu vs K1234 -> flag M220..+2
+LD M8002                           # [Step 3075] Mulai cabang: jika First Scan Pulse ON
+ANI M221                           # [Step 3076] Seri AND NOT: M221 harus OFF
+MOV K6 D1320                       # [Step 3077] Salin nilai 16-bit K6 -> Jam Nyala Lampu (0-23)
+MOV K21 D1321                      # [Step 3082] Salin nilai 16-bit K21 -> Jam Mati Lampu (0-23)
+MOV K1234 D1322                    # [Step 3087] Salin nilai 16-bit K1234 -> Flag Init Jadwal Lampu
+
+LD M10                             # [Step 3092] Mulai cabang: jika Master Enable Hidroponik ON
+OR M40                             # [Step 3093] Paralel OR: atau Master Enable Media Tanah ON
+MOV D8013 D2000                    # [Step 3094] Salin nilai 16-bit D8013 -> D2000
+MOV D8014 D2100                    # [Step 3099] Salin nilai 16-bit D8014 -> D2100
+MOV D8015 D2200                    # [Step 3104] Salin nilai 16-bit D8015 -> Jam RTC Saat Ini (0-23)
+
+# Normal daytime schedule (D1320 <= D1321 -> !M223)
+LD M10                             # [Step 3109] Mulai cabang: jika Master Enable Hidroponik ON
+OR M40                             # [Step 3110] Paralel OR: atau Master Enable Media Tanah ON
+CMP D1320 D1321 M223               # [Step 3111] Bandingkan integer Jam Nyala Lampu (0-23) vs Jam Mati Lampu (0-23) -> flag M223..+2
+LD M8000                           # [Step 3118] Mulai cabang: jika Always ON (RUN) ON
+ANI M223                           # [Step 3119] Seri AND NOT: M223 harus OFF
+AND>= D2200 D1320                  # [Step 3120] Cek Jam RTC Saat Ini (0-23) >= Jam Nyala Lampu (0-23)
+AND<= D2200 D1321                  # [Step 3125] Cek Jam RTC Saat Ini (0-23) <= Jam Mati Lampu (0-23)
+OUT M226                           # [Step 3130] Keluarkan output ke M226
+
+# Overnight schedule (D1320 > D1321 -> M223)
+LD M8000                           # [Step 3131] Mulai cabang: jika Always ON (RUN) ON
+AND M223                           # [Step 3132] Seri AND: M223 harus ON
+LD>= D2200 D1320                   # [Step 3133] Cek Jam RTC Saat Ini (0-23) >= Jam Nyala Lampu (0-23)
+OR<= D2200 D1321                   # [Step 3138] Cek Jam RTC Saat Ini (0-23) <= Jam Mati Lampu (0-23)
+ANB                                # [Step 3143] Gabung seri dua blok paralel (ANB)
+OUT M227                           # [Step 3144] Keluarkan output ke M227
+
+LD M10                             # [Step 3145] Mulai cabang: jika Master Enable Hidroponik ON
+OR M40                             # [Step 3146] Paralel OR: atau Master Enable Media Tanah ON
+LD M226                            # [Step 3147] Mulai cabang: jika M226 ON
+OR M227                            # [Step 3148] Paralel OR: atau M227 ON
+ANI M19                            # [Step 3149] Seri AND NOT: Tahan Jadwal Auto Lampu harus OFF
+ANI M2000                          # [Step 3150] Seri AND NOT: M2000 harus OFF
+OR M15                             # [Step 3152] Paralel OR: atau Manual Grow Light ON ON
+ANB                                # [Step 3153] Gabung seri dua blok paralel (ANB)
+OUT Y001                           # [Step 3154] Keluarkan output ke Lampu Grow Light
+
+END                                # [Step 3155] Akhir siklus program ladder PLC

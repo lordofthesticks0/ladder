@@ -755,8 +755,8 @@ def encode_fx3u_program(instructions: list[str], *, append_end: bool = True) -> 
     """Compile a list of FX3U mnemonic strings into raw LE bytecode ending with `END` (`0x000F`)."""
     buf = bytearray()
     for line in instructions:
-        cleaned = line.strip()
-        if not cleaned or cleaned.startswith("#") or cleaned.startswith(";"):
+        cleaned = line.split("#", 1)[0].split(";", 1)[0].strip()
+        if not cleaned:
             continue
         buf.extend(encode_fx3u_instruction(cleaned))
     if append_end and not bytes(buf).endswith(b"\x0f\x00"):
