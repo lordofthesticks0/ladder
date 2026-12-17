@@ -17,6 +17,7 @@
 
 - **TCP 5556 Protocol, `0x82` Quirk & Memory Map:** [protocol-easycon-fx3ue-tcp.md](protocol-easycon-fx3ue-tcp.md)
 - **Program Header (`0x8000`) & Compiled Bytecode (`0x805C`):** [easycon-fx3ue-program-format.md](easycon-fx3ue-program-format.md)
+- **End-to-End Safe Edit, Upload & Restore Workflow:** [easycon-fx3ue-workflow.md](easycon-fx3ue-workflow.md)
 
 ## Live Baseline Readings Observed (`192.168.1.10`)
 

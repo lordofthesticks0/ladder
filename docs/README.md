@@ -14,6 +14,7 @@ Welcome to the **openplc** documentation—a universal, OS-agnostic interface fo
 | [Easycon FX3UE TCP Protocol](protocol-easycon-fx3ue-tcp.md) | Verified TCP `5556` framing (`0x82` request STX), W5500 socket limits, `E00`/`E01` map, and live hex traces |
 | [Easycon FX3UE Program & Bytecode Format](easycon-fx3ue-program-format.md) | `E01 0x8000` parameter header, `0x805C` compiled FX3U instructions, and Smart Farming ladder breakdown |
 | [Easycon FX3UE Hardware Profile](easycon-fx3ue.md) | Hardware specs, live `192.168.1.10` baseline readings, and I/O mapping |
+| [Easycon FX3UE End-to-End Workflow](easycon-fx3ue-workflow.md) | Step-by-step workflow for inspecting, backing up, editing, uploading, and restoring FX3UE ladders via CLI, Python, and MCP |
 | [CLI & MCP Server Reference](cli-and-mcp.md) | Full reference for `openplc` CLI commands, safety flags, and `openplc-mcp` agent tools |
 | [Development & Testing](development-and-testing.md) | Repository layout, `pytest` suite, offline mock transport, and protocol probing workflow |
 | [PLC Reverse-Engineering Guide](reverse_engineer.md) | Step-by-step agent playbook for safely reverse-engineering any newly connected PLC and adding it to `openplc` |

@@ -60,6 +60,11 @@ Mnemonics:
 | `openplc easycon write <AREA> <ADDR> <VALS...>` | Write registers via `E10` (dry-run unless `--yes` is passed) | `--yes`, `--host`, `--port` |
 | `openplc easycon ladder` | Read & decode compiled FX3U ladder (`E01 0x805C`) | `--json`, `--raw`, `--limit`, `--host`, `--port` |
 | `openplc easycon backup <PATH>` | Back up compiled ladder (`.bin` + `.json` sidecar) read-only | `--host`, `--port` |
+| `openplc easycon stop` | Switch Easycon CPU to `STOP` mode (`E7 2560` / `M8037 ON`) | `--yes` (required), `--host`, `--port` |
+| `openplc easycon run` | Switch Easycon CPU to `RUN` mode (`M8037 OFF` + `M8035/M8036 ON`) | `--yes` (required), `--host`, `--port` |
+| `openplc easycon force <DEV> <STATE>` | Force a single FX3U bit ON (`E7`) or OFF (`E8`) | `--yes` (dry-run otherwise), `--host`, `--port` |
+| `openplc easycon restore <PATH>` | Restore a backed-up `.bin` ladder image via `E11` + `B` commit | `--yes` (required), `--no-run`, `--host`, `--port` |
+| `openplc easycon upload <PATH>` | Compile a mnemonic ladder text file and upload via `E11` + `B` commit | `--yes` (dry-run otherwise), `--no-run`, `--host`, `--port` |
 
 ---
 
@@ -90,6 +95,11 @@ The MCP server (`src/openplc/mcp_server.py`) uses `mcp.server.mcpserver.MCPServe
 | `easycon_backup_program` | `path: str`, `host="192.168.1.10"`, `port=5556` | No | Read-only from PLC; writes local `.bin`/`.json` |
 | `easycon_write_memory` | `area`, `address`, `values`, `host`, `port`, `confirm: bool = False` | **Yes** | Refuses unless `confirm=True`; rejects read-only `X` |
 | `easycon_write_bit` | `area`, `word`, `bit`, `value`, `host`, `port`, `confirm: bool = False` | **Yes** | Refuses unless `confirm=True`; rejects read-only `X` |
+| `easycon_force_coil` | `device`, `value`, `host`, `port`, `confirm: bool = False` | **Yes** | Refuses unless `confirm=True`; uses `E7`/`E8` |
+| `easycon_stop` | `host`, `port`, `confirm: bool = False` | **Yes** | Refuses unless `confirm=True` |
+| `easycon_run` | `host`, `port`, `confirm: bool = False` | **Yes** | Refuses unless `confirm=True` |
+| `easycon_restore_program` | `path`, `resume_run=True`, `host`, `port`, `confirm: bool = False` | **Yes** | Refuses unless `confirm=True`; verifies status & readback |
+| `easycon_upload_ladder` | `instructions`, `resume_run=True`, `host`, `port`, `confirm: bool = False` | **Yes** | Refuses unless `confirm=True`; encodes & verifies readback |
 
 ### Example MCP Client Configuration
 
