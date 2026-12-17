@@ -2,7 +2,16 @@
 
 from pathlib import Path
 
-from ladder.drivers.easycon.program import decode_fx3u_parameters, decode_fx3u_program
+import pytest
+
+from ladder.core.driver import PlcProtocolError
+from ladder.drivers.easycon.program import (
+    decode_fx3u_parameters,
+    decode_fx3u_program,
+    encode_fx3u_instruction,
+    encode_fx3u_program,
+    trim_fx3u_ladder_bytes,
+)
 
 
 def test_decode_parameter_block_live_capture() -> None:
@@ -140,3 +149,33 @@ def test_encode_fx3u_program_round_trip() -> None:
     decoded = decode_fx3u_program(bytecode)
     assert decoded.unknown_count == 0
     assert decoded.mnemonics == [l for l in lines if not l.startswith("#")]
+
+
+def test_encode_fx3u_extended_coil_and_timer_counter_rst_parity() -> None:
+    # Live GX Works2 vectors from Easycon FX3UE:
+    # RST C235 -> 0x000C 0x8EEB, RST T20 -> 0x000C 0x8614
+    assert encode_fx3u_instruction("RST C235") == bytes.fromhex("0c00 eb8e")
+    assert encode_fx3u_instruction("RST T20") == bytes.fromhex("0c00 1486")
+    # Special relays M8000..M8255 use 2-word extended ops for OUT/SET/RST, 1-word for contacts
+    assert encode_fx3u_instruction("OUT M8000") == bytes.fromhex("0200 008f")
+    assert encode_fx3u_instruction("SET M8000") == bytes.fromhex("0300 008f")
+    assert encode_fx3u_instruction("RST M8000") == bytes.fromhex("0400 008f")
+    assert encode_fx3u_instruction("LD M8000") == bytes.fromhex("002f")
+    # Extended S1000..S4095 uses 0x9C00.. via 2-word extended op
+    assert encode_fx3u_instruction("SET S1000") == bytes.fromhex("0300 009c")
+    # Non-float E* applied instructions (e.g. EI) stay 16-bit (even opcode)
+    assert encode_fx3u_instruction("EI") == bytes.fromhex("1800")
+
+    # Invalid coil targets should fail fast rather than emit bogus opcodes
+    with pytest.raises(PlcProtocolError):
+        encode_fx3u_instruction("OUT X000")
+    with pytest.raises(PlcProtocolError):
+        encode_fx3u_instruction("SET T20")
+
+    # Full byte-for-byte round-trip against live backup if present
+    backup_bin = Path("backups/easycon_fx3ue_original.bin")
+    if backup_bin.exists():
+        raw = trim_fx3u_ladder_bytes(backup_bin.read_bytes())
+        prog = decode_fx3u_program(raw)
+        assert prog.unknown_count == 0
+        assert encode_fx3u_program(prog.mnemonics) == raw

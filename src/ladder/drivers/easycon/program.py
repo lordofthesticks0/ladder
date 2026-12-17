@@ -565,7 +565,7 @@ def _encode_bit12(token: str) -> int | None:
     try:
         if prefix == "S":
             n = int(rest, 10)
-            return n if 0 <= n <= 1023 else None
+            return n if 0 <= n <= 999 else None
         if prefix == "X":
             n = int(rest, 8)
             return (0x400 + n) if 0 <= n <= 0xFF else None
@@ -692,14 +692,30 @@ def encode_fx3u_instruction(text: str) -> bytes:
 
     # Single-word basic bit instruction or 2-word extended bit instruction
     if len(ops) == 1 and (mnem in _BASIC_BIT_BY_MNEM or mnem in _EXT_BIT_BY_MNEM):
-        if mnem in _BASIC_BIT_BY_MNEM:
-            b12 = _encode_bit12(ops[0])
+        b12 = _encode_bit12(ops[0])
+        is_coil_op = mnem in ("OUT", "SET", "RST")
+        if is_coil_op:
+            # Timer/Counter RST uses dedicated 2-word opcode 0x000C (e.g. `RST C235` -> `000C 8EEB`)
+            if mnem == "RST" and b12 is not None and (0x600 <= b12 <= 0x6FF or 0xE00 <= b12 <= 0xEFF):
+                return struct.pack("<2H", 0x000C, 0x8000 | b12)
+            # Single-word coil opcodes (0xC/0xD/0xE) apply only to S0..S999, Y000..Y377, M0..M1535.
+            # Special relays M8000..M8255 (0xF00..0xFFF) and extended M/S coils use 2-word 0x0002/0x0003/0x0004.
             if b12 is not None:
+                if (0x000 <= b12 <= 0x3E7) or (0x500 <= b12 <= 0x5FF) or (0x800 <= b12 <= 0xDFF):
+                    return struct.pack("<H", (_BASIC_BIT_BY_MNEM[mnem] << 12) | b12)
+                if 0xF00 <= b12 <= 0xFFF:
+                    return struct.pack("<2H", _EXT_BIT_BY_MNEM[mnem], 0x8000 | b12)
+                raise PlcProtocolError(f"Unsupported coil operand for {mnem}: {ops[0]!r}")
+            ext_w = _encode_ext_bit_word(ops[0])
+            if ext_w is not None:
+                return struct.pack("<2H", _EXT_BIT_BY_MNEM[mnem], ext_w)
+        else:
+            if mnem in _BASIC_BIT_BY_MNEM and b12 is not None:
                 return struct.pack("<H", (_BASIC_BIT_BY_MNEM[mnem] << 12) | b12)
-        ext_op = _EXT_BIT_BY_MNEM.get(mnem)
-        ext_w = _encode_ext_bit_word(ops[0])
-        if ext_op is not None and ext_w is not None:
-            return struct.pack("<2H", ext_op, ext_w)
+            ext_op = _EXT_BIT_BY_MNEM.get(mnem)
+            ext_w = _encode_ext_bit_word(ops[0])
+            if ext_op is not None and ext_w is not None:
+                return struct.pack("<2H", ext_op, ext_w)
 
     # Applied instructions (16-bit, 32-bit D-prefix, pulse P-suffix)
     candidates: list[tuple[str, bool, bool]] = [(mnem, False, False)]
@@ -717,7 +733,7 @@ def encode_fx3u_instruction(text: str) -> bytes:
         fnc, nargs = spec
         if len(ops) != nargs:
             continue
-        if base_name.startswith("E") and not is32:
+        if base_name.startswith("E") and 110 <= fnc <= 137 and not is32:
             # Floating-point instructions (EMOV, EADD, ECMP, etc.) are always 32-bit (odd opcode)
             is32 = True
         opcode = 0x0010 + fnc * 2 + (1 if is32 else 0)
