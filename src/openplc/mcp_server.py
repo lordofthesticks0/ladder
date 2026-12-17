@@ -236,6 +236,86 @@ def easycon_write_bit(
         )
 
 
+@mcp.tool()
+def easycon_force_coil(
+    device: str,
+    value: bool,
+    host: str = DEFAULT_EASYCON_HOST,
+    port: int = DEFAULT_EASYCON_PORT,
+    confirm: bool = False,
+) -> dict[str, Any]:
+    """Force an Easycon FX3UE bit device ON (E7) or OFF (E8). Refuses live force unless confirm=True."""
+    if not confirm:
+        raise PlcDriverError(
+            "Refusing live Easycon PLC coil force without confirm=True. "
+            "Set confirm=True explicitly after verifying target device and safety."
+        )
+    with EasyconFX3UEDriver(host=host, port=port) as plc:
+        return plc.force_coil(device=device, value=value, dry_run=False).model_dump(mode="json")
+
+
+@mcp.tool()
+def easycon_stop(
+    host: str = DEFAULT_EASYCON_HOST,
+    port: int = DEFAULT_EASYCON_PORT,
+    confirm: bool = False,
+) -> dict[str, Any]:
+    """Switch an Easycon FX3UE PLC to STOP mode (M8037 ON). Refuses unless confirm=True."""
+    if not confirm:
+        raise PlcDriverError("Refusing live Easycon PLC STOP without confirm=True.")
+    with EasyconFX3UEDriver(host=host, port=port) as plc:
+        return plc.stop().model_dump(mode="json")
+
+
+@mcp.tool()
+def easycon_run(
+    host: str = DEFAULT_EASYCON_HOST,
+    port: int = DEFAULT_EASYCON_PORT,
+    confirm: bool = False,
+) -> dict[str, Any]:
+    """Switch an Easycon FX3UE PLC to RUN mode (M8037 OFF + M8035/M8036 ON). Refuses unless confirm=True."""
+    if not confirm:
+        raise PlcDriverError("Refusing live Easycon PLC RUN without confirm=True.")
+    with EasyconFX3UEDriver(host=host, port=port) as plc:
+        return plc.run().model_dump(mode="json")
+
+
+@mcp.tool()
+def easycon_restore_program(
+    path: str,
+    resume_run: bool = True,
+    host: str = DEFAULT_EASYCON_HOST,
+    port: int = DEFAULT_EASYCON_PORT,
+    confirm: bool = False,
+) -> dict[str, Any]:
+    """Restore a backed-up .bin FX3U ladder program to an Easycon FX3UE PLC. Refuses unless confirm=True."""
+    if not confirm:
+        raise PlcDriverError(
+            "Refusing live Easycon PLC ladder restore without confirm=True. "
+            "Verify physical outputs are safe and pass confirm=True explicitly."
+        )
+    with EasyconFX3UEDriver(host=host, port=port) as plc:
+        return plc.restore_program(Path(path), resume_run=resume_run).model_dump(mode="json")
+
+
+@mcp.tool()
+def easycon_upload_ladder(
+    instructions: list[str],
+    resume_run: bool = True,
+    host: str = DEFAULT_EASYCON_HOST,
+    port: int = DEFAULT_EASYCON_PORT,
+    confirm: bool = False,
+) -> dict[str, Any]:
+    """Compile FX3U mnemonic instructions and upload them to an Easycon FX3UE PLC. Refuses unless confirm=True."""
+    if not confirm:
+        raise PlcDriverError(
+            "Refusing live Easycon PLC ladder upload without confirm=True. "
+            "Back up the current program first and set confirm=True explicitly."
+        )
+    with EasyconFX3UEDriver(host=host, port=port) as plc:
+        return plc.upload_ladder(instructions, resume_run=resume_run, dry_run=False)
+
+
 def main() -> None:
     """Run the openplc MCP stdio server."""
     mcp.run()

@@ -531,3 +531,219 @@ def decode_fx3u_program(
 def summarize_program_for_backup(program: Fx3uProgramInfo) -> dict[str, Any]:
     """Return a compact JSON-serializable summary of a decoded Fx3uProgramInfo."""
     return program.model_dump(mode="json")
+
+
+_STACK_BY_MNEM: dict[str, int] = {v: k for k, v in _STACK_OPS.items()}
+_BASIC_BIT_BY_MNEM: dict[str, int] = {v: k for k, v in _BASIC_BIT_PREFIXES.items()}
+_EXT_BIT_BY_MNEM: dict[str, int] = {
+    "OUT": 0x0002,
+    "SET": 0x0003,
+    "RST": 0x0004,
+    "LD": 0x01C2,
+    "LDI": 0x01C3,
+    "AND": 0x01C4,
+    "ANI": 0x01C5,
+    "OR": 0x01C6,
+    "ORI": 0x01C7,
+    "LDP": 0x01CA,
+    "LDF": 0x01CB,
+    "ANDP": 0x01CC,
+    "ANDF": 0x01CD,
+    "ORP": 0x01CE,
+    "ORF": 0x01CF,
+}
+_FNC_BY_NAME: dict[str, tuple[int, int]] = {
+    name: (fnc, nargs) for fnc, (name, nargs) in FX3U_FNC_SPECS.items()
+}
+
+
+def _encode_bit12(token: str) -> int | None:
+    tok = token.strip().upper()
+    if len(tok) < 2:
+        return None
+    prefix, rest = tok[0], tok[1:]
+    try:
+        if prefix == "S":
+            n = int(rest, 10)
+            return n if 0 <= n <= 1023 else None
+        if prefix == "X":
+            n = int(rest, 8)
+            return (0x400 + n) if 0 <= n <= 0xFF else None
+        if prefix == "Y":
+            n = int(rest, 8)
+            return (0x500 + n) if 0 <= n <= 0xFF else None
+        if prefix == "T":
+            n = int(rest, 10)
+            return (0x600 + n) if 0 <= n <= 255 else None
+        if prefix == "M":
+            n = int(rest, 10)
+            if 0 <= n <= 1535:
+                return 0x800 + n
+            if 8000 <= n <= 8255:
+                return 0xF00 + (n - 8000)
+            return None
+        if prefix == "C":
+            n = int(rest, 10)
+            return (0xE00 + n) if 0 <= n <= 255 else None
+    except ValueError:
+        return None
+    return None
+
+
+def _encode_ext_bit_word(token: str) -> int | None:
+    b12 = _encode_bit12(token)
+    if b12 is not None:
+        return 0x8000 + b12
+    tok = token.strip().upper()
+    if len(tok) < 2:
+        return None
+    prefix, rest = tok[0], tok[1:]
+    try:
+        n = int(rest, 10)
+    except ValueError:
+        return None
+    if prefix == "M":
+        if 1536 <= n <= 7679:
+            return 0xA800 + (n - 1536)
+        if 8256 <= n <= 8511:
+            return 0x9000 + (n - 8256)
+    if prefix == "S" and 1000 <= n <= 4095:
+        return 0x9C00 + (n - 1000)
+    return None
+
+
+def _encode_op16(token: str) -> tuple[int, int]:
+    tok = token.strip().upper()
+    if tok.startswith("K"):
+        val = int(tok[1:], 10)
+        u16 = val & 0xFFFF
+        return (0x8000 | (u16 & 0xFF), 0x8000 | ((u16 >> 8) & 0xFF))
+    if tok.startswith("H"):
+        u16 = int(tok[1:], 16) & 0xFFFF
+        return (0x8200 | (u16 & 0xFF), 0x8000 | ((u16 >> 8) & 0xFF))
+    if tok.startswith("D"):
+        n = int(tok[1:], 10)
+        if 0 <= n <= 999:
+            v = n * 2
+            return (0x8600 | (v & 0xFF), 0x8600 | ((v >> 8) & 0xFF))
+        if 1000 <= n <= 7999:
+            v = (n - 1000) * 2
+            return (0x8600 | (v & 0xFF), 0x8800 | ((v >> 8) & 0xFF))
+        if 8000 <= n <= 8511:
+            v = (n - 8000) * 2
+            return (0x8600 | (v & 0xFF), 0x8000 | ((v >> 8) & 0xFF))
+    if tok.startswith("C"):
+        n = int(tok[1:], 10)
+        if 0 <= n <= 199:
+            v = n * 2
+            return (0x8600 | (v & 0xFF), 0x8400 | ((v >> 8) & 0xFF))
+        if 200 <= n <= 255:
+            v = 0x0200 + (n - 200) * 4
+            return (0x8600 | (v & 0xFF), 0x8400 | ((v >> 8) & 0xFF))
+    b12 = _encode_bit12(tok)
+    if b12 is not None:
+        return (0x8400 | (b12 & 0xFF), 0x8000 | ((b12 >> 8) & 0xFF))
+    raise PlcProtocolError(f"Unsupported FX3U 16-bit operand: {token!r}")
+
+
+def _encode_op32(token: str) -> tuple[int, int, int, int]:
+    tok = token.strip().upper()
+    if tok.startswith("E"):
+        raw = struct.pack("<f", float(tok[1:]))
+        return (0x8000 | raw[0], 0x9000 | raw[1], 0x8000 | raw[2], 0x8000 | raw[3])
+    if tok.startswith("K"):
+        raw = struct.pack("<i", int(tok[1:], 10))
+        return (0x8000 | raw[0], 0x8000 | raw[1], 0x8000 | raw[2], 0x8000 | raw[3])
+    w0, w1 = _encode_op16(tok)
+    return (w0, w1, 0x8000, 0x8000)
+
+
+def encode_fx3u_instruction(text: str) -> bytes:
+    """Encode a single FX3U mnemonic line (e.g. `'LD M1534'`, `'OUT Y001'`, `'MOV K10 D100'`, `'END'`) into LE 16-bit words."""
+    parts = text.strip().split()
+    if not parts:
+        raise PlcProtocolError("Empty FX3U instruction line.")
+    mnem = parts[0].upper()
+    ops = parts[1:]
+
+    if mnem == "END" and not ops:
+        return struct.pack("<H", 0x000F)
+    if mnem in _STACK_BY_MNEM and not ops:
+        return struct.pack("<H", _STACK_BY_MNEM[mnem])
+
+    # Timer / Counter OUT: `OUT T20 K100` or `OUT C235 K999999`
+    if mnem == "OUT" and len(ops) == 2:
+        target = ops[0].upper()
+        if target.startswith("T"):
+            tnum = int(target[1:], 10)
+            if not (0 <= tnum <= 255):
+                raise PlcProtocolError(f"Timer index out of range: {target}")
+            w1, w2 = _encode_op16(ops[1])
+            return struct.pack("<3H", 0x0600 + tnum, w1, w2)
+        if target.startswith("C"):
+            cnum = int(target[1:], 10)
+            if not (0 <= cnum <= 255):
+                raise PlcProtocolError(f"Counter index out of range: {target}")
+            if cnum >= 200:
+                w1, w2, w3, w4 = _encode_op32(ops[1])
+                return struct.pack("<5H", 0x0E00 + cnum, w1, w2, w3, w4)
+            w1, w2 = _encode_op16(ops[1])
+            return struct.pack("<3H", 0x0E00 + cnum, w1, w2)
+
+    # Single-word basic bit instruction or 2-word extended bit instruction
+    if len(ops) == 1 and (mnem in _BASIC_BIT_BY_MNEM or mnem in _EXT_BIT_BY_MNEM):
+        if mnem in _BASIC_BIT_BY_MNEM:
+            b12 = _encode_bit12(ops[0])
+            if b12 is not None:
+                return struct.pack("<H", (_BASIC_BIT_BY_MNEM[mnem] << 12) | b12)
+        ext_op = _EXT_BIT_BY_MNEM.get(mnem)
+        ext_w = _encode_ext_bit_word(ops[0])
+        if ext_op is not None and ext_w is not None:
+            return struct.pack("<2H", ext_op, ext_w)
+
+    # Applied instructions (16-bit, 32-bit D-prefix, pulse P-suffix)
+    candidates: list[tuple[str, bool, bool]] = [(mnem, False, False)]
+    if mnem.endswith("P") and len(mnem) > 1:
+        candidates.append((mnem[:-1], False, True))
+    if mnem.startswith("D") and len(mnem) > 1:
+        candidates.append((mnem[1:], True, False))
+    if mnem.startswith("D") and mnem.endswith("P") and len(mnem) > 2:
+        candidates.append((mnem[1:-1], True, True))
+
+    for base_name, is32, is_pulse in candidates:
+        spec = _FNC_BY_NAME.get(base_name)
+        if spec is None:
+            continue
+        fnc, nargs = spec
+        if len(ops) != nargs:
+            continue
+        if base_name.startswith("E") and not is32:
+            # Floating-point instructions (EMOV, EADD, ECMP, etc.) are always 32-bit (odd opcode)
+            is32 = True
+        opcode = 0x0010 + fnc * 2 + (1 if is32 else 0)
+        if is_pulse:
+            opcode |= 0x1000
+        words = [opcode]
+        for op in ops:
+            if is32:
+                words.extend(_encode_op32(op))
+            else:
+                words.extend(_encode_op16(op))
+        return struct.pack(f"<{len(words)}H", *words)
+
+    raise PlcProtocolError(f"Unsupported FX3U instruction: {text!r}")
+
+
+def encode_fx3u_program(instructions: list[str], *, append_end: bool = True) -> bytes:
+    """Compile a list of FX3U mnemonic strings into raw LE bytecode ending with `END` (`0x000F`)."""
+    buf = bytearray()
+    for line in instructions:
+        cleaned = line.strip()
+        if not cleaned or cleaned.startswith("#") or cleaned.startswith(";"):
+            continue
+        buf.extend(encode_fx3u_instruction(cleaned))
+    if append_end and not bytes(buf).endswith(b"\x0f\x00"):
+        buf.extend(b"\x0f\x00")
+    if not buf:
+        raise PlcProtocolError("Cannot encode empty FX3U program.")
+    return bytes(buf)

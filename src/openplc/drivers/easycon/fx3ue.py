@@ -7,8 +7,10 @@ import json
 import os
 import socket
 import struct
+import time
 from datetime import datetime, timezone
 from pathlib import Path
+from typing import Any
 
 from openplc.core.driver import PlcDriver, PlcProtocolError, PlcTransport
 from openplc.core.models import (
@@ -34,14 +36,25 @@ from openplc.drivers.easycon.program import (
     PARAM_SIZE_BYTES,
     Fx3uProgramInfo,
     decode_fx3u_program,
+    encode_fx3u_program,
     trim_fx3u_ladder_bytes,
 )
 from openplc.drivers.easycon.protocol import (
     FX_ENQ,
+    FX_PROGRAM_WRITE_MODE_ADDR,
+    FX_REMOTE_RUN_ENABLE_ADDR,
+    FX_REMOTE_RUN_EXEC_ADDR,
+    FX_REMOTE_STOP_ADDR,
     build_device_read,
     build_device_write,
     build_enq,
+    build_force_off,
+    build_force_on,
+    build_online_write_end,
+    build_program_commit,
+    build_program_erase,
     build_program_read,
+    build_program_write,
     decode_dwords_le,
     decode_enet_socket_table,
     decode_plc_info,
@@ -424,6 +437,184 @@ class EasyconFX3UEDriver(PlcDriver):
         }
         sidecar_path.write_text(json.dumps(metadata, indent=2), encoding="utf-8")
         return metadata
+
+    def _expect_ack(self, frame: bytes, label: str, timeout_ms: int = 3000) -> bytes:
+        rx = self.transport.exchange(frame, timeout_ms=timeout_ms)
+        if rx != b"\x06":
+            raise PlcProtocolError(
+                f"Expected ACK (0x06) for {label}, got {rx.hex(' ') or '<empty>'}."
+            )
+        return rx
+
+    def force_coil(self, device: str, value: bool, dry_run: bool = False) -> WriteResult:
+        """Force a single FX3U bit device ON (`E7`) or OFF (`E8`) by name (e.g. `'M1534'`, `'Y001'`)."""
+        area, bit_index = parse_device_address(device)
+        target_spec, byte_addr, bit_in_byte = compute_e00_bit_address(
+            area, bit_index, for_write=True
+        )
+        if byte_addr < 0x8000:
+            raise PlcProtocolError(
+                f"Area {target_spec.canonical_name} (E00 0x{byte_addr:04X}) does not support E7/E8 force."
+            )
+        force_addr = (byte_addr - 0x8000) * 8 + bit_in_byte
+        frame = build_force_on(force_addr) if value else build_force_off(force_addr)
+        if dry_run:
+            return WriteResult(
+                area=target_spec.canonical_name,
+                address=bit_index,
+                bit=bit_in_byte,
+                values=[1 if value else 0],
+                dry_run=True,
+                acknowledged=False,
+                raw_response_hex=frame.hex(" "),
+            )
+        rx = self._expect_ack(frame, f"force {'ON' if value else 'OFF'} {device}")
+        return WriteResult(
+            area=target_spec.canonical_name,
+            address=bit_index,
+            bit=bit_in_byte,
+            values=[1 if value else 0],
+            dry_run=False,
+            acknowledged=True,
+            raw_response_hex=rx.hex(" "),
+        )
+
+    def stop(self) -> PlcStatus:
+        """Switch the Easycon FX3UE CPU to STOP mode via Remote STOP (`E7 2560`, Force ON `M8037`)."""
+        self._expect_ack(build_force_on(FX_REMOTE_STOP_ADDR), "remote STOP (M8037 ON)")
+        time.sleep(0.1)
+        return self.get_status()
+
+    def run(self) -> PlcStatus:
+        """Switch the Easycon FX3UE CPU to RUN mode (`M8037 OFF` + `M8035 ON` + `M8036 ON`)."""
+        self._expect_ack(build_force_off(FX_REMOTE_STOP_ADDR), "clear remote STOP (M8037 OFF)")
+        self._expect_ack(build_force_on(FX_REMOTE_RUN_ENABLE_ADDR), "enable forced RUN (M8035 ON)")
+        self._expect_ack(build_force_on(FX_REMOTE_RUN_EXEC_ADDR), "execute forced RUN (M8036 ON)")
+        time.sleep(0.2)
+        return self.get_status()
+
+    def write_program_raw(
+        self,
+        ladder_bytes: bytes,
+        *,
+        resume_run: bool = True,
+        chunk_size: int = 254,
+        dry_run: bool = False,
+        verify_readback: bool = True,
+    ) -> PlcStatus:
+        """Upload compiled FX3U ladder bytecode using the live-verified GX Works2 sequence.
+
+        Sequence:
+        1. Remote STOP (`E7 2560`)
+        2. Enter Program Write Mode (`E7 7660`, `M8118 ON`)
+        3. Erase 32k-step program area (`F71805C1FD5C0FF`)
+        4. Write `E11` in 254-byte (`0xFE`) chunks from `0x805C` (final chunk `0xFF`-padded)
+        5. Exit Program Write Mode (`E8 7660`, `M8118 OFF`)
+        6. Commit / checksum recalc (`B`) + End online write (`EEA2001FFFF`)
+        7. Optional Remote RUN (`E8 2560` + `E7 2360` + `E7 2460`) and status/readback check
+        """
+        if not ladder_bytes or len(ladder_bytes) % 2 != 0:
+            raise PlcProtocolError(
+                f"FX3U ladder bytecode must be non-empty and 16-bit word-aligned, got {len(ladder_bytes)} bytes."
+            )
+        if not ladder_bytes.endswith(b"\x0f\x00"):
+            raise PlcProtocolError(
+                "FX3U ladder bytecode must end with END instruction (0x000F / little-endian 0f 00)."
+            )
+        if LADDER_BASE_ADDR + len(ladder_bytes) > 0xFFFF:
+            raise PlcProtocolError(
+                f"Ladder bytecode ({len(ladder_bytes)} B) exceeds E11 16-bit address space."
+            )
+
+        step = max(2, min(chunk_size, 254))
+        if step % 2 == 1:
+            step -= 1
+        padded_len = ((len(ladder_bytes) + step - 1) // step) * step
+        padded = ladder_bytes + b"\xff" * (padded_len - len(ladder_bytes))
+
+        if dry_run:
+            return PlcStatus(
+                mode=self.get_status().mode if False else decode_plc_status([0] * 512, b"\x00" * 64).mode,
+                fatal_error=False,
+                non_fatal_error=False,
+                message=(
+                    f"Dry-run: would upload {len(ladder_bytes)} bytes ({len(ladder_bytes) // 2} steps) "
+                    f"in {len(padded) // step} E11 chunks ({step} B each) starting at 0x{LADDER_BASE_ADDR:04X}."
+                ),
+            )
+
+        # 1. Remote STOP
+        self._expect_ack(build_force_on(FX_REMOTE_STOP_ADDR), "remote STOP (M8037 ON)")
+        time.sleep(0.1)
+
+        # 2. Enter program write mode (M8118 ON)
+        self._expect_ack(build_force_on(FX_PROGRAM_WRITE_MODE_ADDR), "enter program write mode (M8118 ON)")
+
+        # 3. Erase program area
+        self._expect_ack(build_program_erase(), "erase program memory (F71)", timeout_ms=5000)
+
+        # 4. Write E11 chunks starting at 0x805C
+        for off in range(0, len(padded), step):
+            chunk = padded[off : off + step]
+            addr = LADDER_BASE_ADDR + off
+            self._expect_ack(
+                build_program_write(addr, chunk),
+                f"E11 write 0x{addr:04X} ({len(chunk)} B)",
+                timeout_ms=3000,
+            )
+
+        # 5. Exit program write mode (M8118 OFF)
+        self._expect_ack(build_force_off(FX_PROGRAM_WRITE_MODE_ADDR), "exit program write mode (M8118 OFF)")
+
+        # 6. Commit / checksum recalc + end online write
+        self._expect_ack(build_program_commit(), "program commit (B)", timeout_ms=5000)
+        self._expect_ack(build_online_write_end(), "online write end (EEA)", timeout_ms=3000)
+        time.sleep(0.3)
+
+        # 7. Resume RUN if requested
+        status = self.run() if resume_run else self.get_status()
+        if status.fatal_error:
+            raise PlcProtocolError(
+                f"PLC reported fatal error after ladder upload: {status.message}"
+            )
+        if verify_readback:
+            readback = self.read_program_raw()
+            if readback != ladder_bytes:
+                raise PlcProtocolError(
+                    f"Readback verification mismatch after E11 upload: "
+                    f"wrote {len(ladder_bytes)} B, read back {len(readback)} B."
+                )
+        return status
+
+    def restore_program(self, path: Path, *, resume_run: bool = True) -> PlcStatus:
+        """Restore a backed-up `.bin` FX3U ladder image to the Easycon FX3UE PLC."""
+        if not path.exists():
+            raise PlcProtocolError(f"Backup file not found: {path}")
+        ladder_bytes = path.read_bytes()
+        return self.write_program_raw(ladder_bytes, resume_run=resume_run)
+
+    def upload_ladder(
+        self,
+        instructions: list[str],
+        *,
+        resume_run: bool = True,
+        dry_run: bool = False,
+    ) -> dict[str, Any]:
+        """Compile FX3U mnemonic instructions and upload them to the Easycon FX3UE PLC."""
+        bytecode = encode_fx3u_program(instructions, append_end=True)
+        decoded = decode_fx3u_program(bytecode)
+        if decoded.unknown_count > 0:
+            raise PlcProtocolError(
+                f"Encoded ladder contains {decoded.unknown_count} unknown tokens; aborting upload."
+            )
+        status = self.write_program_raw(bytecode, resume_run=resume_run, dry_run=dry_run)
+        return {
+            "dry_run": dry_run,
+            "size_bytes": len(bytecode),
+            "steps": len(bytecode) // 2,
+            "sha256": hashlib.sha256(bytecode).hexdigest(),
+            "status": status.model_dump(mode="json"),
+        }
 
     def probe_protocol(
         self,

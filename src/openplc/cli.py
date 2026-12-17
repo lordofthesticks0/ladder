@@ -520,5 +520,124 @@ def easycon_backup(
     typer.echo(json.dumps(meta, indent=2))
 
 
+@easycon_app.command("stop")
+def easycon_stop(
+    host: str = typer.Option(DEFAULT_EASYCON_HOST, "--host", help="Easycon PLC IPv4 address."),
+    port: int = typer.Option(DEFAULT_EASYCON_PORT, "--port", help="Easycon MELSOFT TCP port."),
+    yes: bool = typer.Option(False, "--yes", help="Confirm switching Easycon PLC to STOP mode."),
+) -> None:
+    """Switch the Easycon FX3UE CPU to STOP mode (E7 2560 / M8037 ON)."""
+    if not yes:
+        console.print("[yellow]Refusing CPU mode change without --yes.[/yellow]")
+        raise typer.Exit(code=1)
+    try:
+        with EasyconFX3UEDriver(host=host, port=port) as plc:
+            status = plc.stop()
+    except PlcDriverError as exc:
+        console.print(f"[red]Error:[/red] {exc}")
+        raise typer.Exit(code=1) from exc
+    typer.echo(json.dumps(status.model_dump(mode="json"), indent=2))
+
+
+@easycon_app.command("run")
+def easycon_run(
+    host: str = typer.Option(DEFAULT_EASYCON_HOST, "--host", help="Easycon PLC IPv4 address."),
+    port: int = typer.Option(DEFAULT_EASYCON_PORT, "--port", help="Easycon MELSOFT TCP port."),
+    yes: bool = typer.Option(False, "--yes", help="Confirm switching Easycon PLC to RUN mode."),
+) -> None:
+    """Switch the Easycon FX3UE CPU to RUN mode (M8037 OFF + M8035/M8036 ON)."""
+    if not yes:
+        console.print("[yellow]Refusing CPU mode change without --yes.[/yellow]")
+        raise typer.Exit(code=1)
+    try:
+        with EasyconFX3UEDriver(host=host, port=port) as plc:
+            status = plc.run()
+    except PlcDriverError as exc:
+        console.print(f"[red]Error:[/red] {exc}")
+        raise typer.Exit(code=1) from exc
+    typer.echo(json.dumps(status.model_dump(mode="json"), indent=2))
+
+
+@easycon_app.command("force")
+def easycon_force(
+    device: str = typer.Argument(..., help="FX3U bit device (e.g. M1534, Y001)."),
+    state: str = typer.Argument(..., help="Target state: on/off or 1/0."),
+    host: str = typer.Option(DEFAULT_EASYCON_HOST, "--host", help="Easycon PLC IPv4 address."),
+    port: int = typer.Option(DEFAULT_EASYCON_PORT, "--port", help="Easycon MELSOFT TCP port."),
+    yes: bool = typer.Option(False, "--yes", help="Confirm live bit force on the PLC."),
+) -> None:
+    """Force a single FX3U bit ON (E7) or OFF (E8) (dry-run unless --yes is passed)."""
+    val_str = state.strip().lower()
+    if val_str in ("1", "on", "true"):
+        val = True
+    elif val_str in ("0", "off", "false"):
+        val = False
+    else:
+        console.print(f"[red]Error:[/red] Invalid state {state!r}; expected on/off or 1/0.")
+        raise typer.Exit(code=1)
+    try:
+        if not yes:
+            plc = EasyconFX3UEDriver(host=host, port=port)
+            result = plc.force_coil(device, val, dry_run=True)
+            console.print("[yellow]Dry-run only (pass --yes to force bit on the PLC):[/yellow]")
+            typer.echo(json.dumps(result.model_dump(mode="json"), indent=2))
+            return
+        with EasyconFX3UEDriver(host=host, port=port) as plc:
+            result = plc.force_coil(device, val, dry_run=False)
+    except PlcDriverError as exc:
+        console.print(f"[red]Error:[/red] {exc}")
+        raise typer.Exit(code=1) from exc
+    typer.echo(json.dumps(result.model_dump(mode="json"), indent=2))
+
+
+@easycon_app.command("restore")
+def easycon_restore(
+    path: Path = typer.Argument(..., help="Path to backed-up FX3U ladder binary (.bin)."),
+    no_run: bool = typer.Option(False, "--no-run", help="Leave PLC in STOP mode after upload."),
+    host: str = typer.Option(DEFAULT_EASYCON_HOST, "--host", help="Easycon PLC IPv4 address."),
+    port: int = typer.Option(DEFAULT_EASYCON_PORT, "--port", help="Easycon MELSOFT TCP port."),
+    yes: bool = typer.Option(False, "--yes", help="Confirm live ladder write to the PLC."),
+) -> None:
+    """Restore a backed-up .bin ladder image to the Easycon FX3UE (requires --yes)."""
+    if not yes:
+        console.print("[yellow]Dry-run safety check: pass --yes to upload ladder to the PLC.[/yellow]")
+        raise typer.Exit(code=1)
+    try:
+        with EasyconFX3UEDriver(host=host, port=port) as plc:
+            status = plc.restore_program(path, resume_run=not no_run)
+    except PlcDriverError as exc:
+        console.print(f"[red]Error:[/red] {exc}")
+        raise typer.Exit(code=1) from exc
+    typer.echo(json.dumps(status.model_dump(mode="json"), indent=2))
+
+
+@easycon_app.command("upload")
+def easycon_upload(
+    path: Path = typer.Argument(..., help="Path to FX3U mnemonic ladder text file (one instruction per line)."),
+    no_run: bool = typer.Option(False, "--no-run", help="Leave PLC in STOP mode after upload."),
+    host: str = typer.Option(DEFAULT_EASYCON_HOST, "--host", help="Easycon PLC IPv4 address."),
+    port: int = typer.Option(DEFAULT_EASYCON_PORT, "--port", help="Easycon MELSOFT TCP port."),
+    yes: bool = typer.Option(False, "--yes", help="Confirm live ladder compilation and upload to the PLC."),
+) -> None:
+    """Compile a mnemonic ladder file and upload it to Easycon FX3UE (dry-run unless --yes)."""
+    if not path.exists():
+        console.print(f"[red]Error:[/red] Ladder file not found: {path}")
+        raise typer.Exit(code=1)
+    lines = path.read_text(encoding="utf-8").splitlines()
+    try:
+        if not yes:
+            plc = EasyconFX3UEDriver(host=host, port=port)
+            result = plc.upload_ladder(lines, resume_run=not no_run, dry_run=True)
+            console.print("[yellow]Dry-run only (pass --yes to upload compiled ladder to the PLC):[/yellow]")
+            typer.echo(json.dumps(result, indent=2))
+            return
+        with EasyconFX3UEDriver(host=host, port=port) as plc:
+            result = plc.upload_ladder(lines, resume_run=not no_run, dry_run=False)
+    except PlcDriverError as exc:
+        console.print(f"[red]Error:[/red] {exc}")
+        raise typer.Exit(code=1) from exc
+    typer.echo(json.dumps(result, indent=2))
+
+
 if __name__ == "__main__":
     app()

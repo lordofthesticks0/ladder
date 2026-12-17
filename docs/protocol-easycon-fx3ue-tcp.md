@@ -1,6 +1,6 @@
 # Easycon FX3UE Ethernet (TCP 5556) Protocol Reference
 
-Everything documented here was observed and verified **read-only** against a live **Easycon FX3UE** (`D8001 = 24319` / `0x5EFF`, firmware `3.19`) at `192.168.1.10` over Ethernet. Per safety constraints, **no live writes (`E10`), program uploads (`E11`), or `STOP`/`RUN` transitions were sent to the PLC**.
+Everything documented here was observed and verified **live** against an **Easycon FX3UE** (`D8001 = 24319` / `0x5EFF`, firmware `3.19`) at `192.168.1.10` over Ethernet, including passive TCP proxy capture of **GX Works2** `Write to PLC` traffic and end-to-end live verification of `E10`, `E7`/`E8`, Remote `STOP`/`RUN`, and `E11` ladder upload + edit + restore.
 
 ---
 
@@ -60,7 +60,13 @@ checksum = f"{sum(frame_after_stx_through_etx_inclusive) & 0xFF:02X}"
 | `E00` | `82 E00 <addr4> <len2> 03 <sum2>` | `255` B | **Live-verified** | FX3U extended device read (16-bit LE / bit-packed) |
 | `E01` | `82 E01 <addr4> <len2> 03 <sum2>` | `255` B | **Live-verified** | Parameter (`0x8000..0x805B`) and ladder (`>= 0x805C`) read |
 | `0` | `82 0 <addr4> <len2> 03 <sum2>` | `254` B | **Live-verified** | Legacy FX2N read (`0x0E00`=D8000, `0x1000`=D0, `0x0C00`=C32) |
-| `E10` | `82 E10 <addr4> <len2> <hex...> 03 <sum2>` | `255` B | **Offline / dry-run only** | Standard FX3U device write (NOT executed live) |
+| `E10` | `82 E10 <addr4> <len2> <hex...> 03 <sum2>` | `255` B | **Live-verified** | FX3U extended device write (`D7999` word & `M7679` byte/bit) |
+| `E7` / `E8` | `82 E7 <lo2><hi2> 03 <sum2>` / `E8` | — | **Live-verified** | Extended Force ON / OFF with **byte-swapped 16-bit LE bit address** `(E00_byte - 0x8000)*8 + bit` |
+| `F71` | `82 F71805C1FD5C0FF 03 80` | — | **Live-verified** | GX Works2 32k-step program area erase/fill (`0xFF`) |
+| `E11` | `82 E11 <addr4> <len2> <hex...> 03 <sum2>` | `254` B | **Live-verified** | Program (`0x805C+`) and parameter (`0x8000..0x805B`) flash write |
+| `E67` | `82 E67 03 B5` | — | **Live-verified** | GX Works2 parameter flash commit |
+| `B` | `82 B 03 45` | — | **Live-verified** | Program flash commit & checksum recalculation (required to avoid `D8064 = 6401`) |
+| `EEA` | `82 EEA2001FFFF 03 A9` | — | **Live-verified** | GX Works2 end-of-online-write session |
 
 ### Critical `E01 0x805C` Boundary Quirk
 
@@ -104,6 +110,18 @@ Implemented in [src/openplc/drivers/easycon/memory_map.py](../src/openplc/driver
 - **RX Payload:** `04 34 fa ff 64 58 0a c8 fc ff 6f 58 14 c8 28 c8`
 - Decoded instructions: `LDI X004`, `MPS`, `ANI M100`, `OUT M10`, `MPP`, `ANI M111`, `OUT M20`, `OUT M40`.
 
+### Live-Verified GX Works2 Program Upload Sequence (`E11`)
+Captured live via `tools/easycon_tcp_proxy.py` (`127.0.0.1:5556` → `192.168.1.10:5556`) during GX Works2 **Write to PLC**, then reproduced and verified end-to-end (including live execution of an added rung `LD M1534; OUT M1535` and bit-for-bit restore of the original 1,238-step Smart Farming ladder):
+
+1. **Remote STOP:** `E7 2560` (`M8037` ON, `0x6025` swapped) → `0x06` (`ACK`).
+2. **Enter Program Write Mode:** `E7 7660` (`M8118` ON, `0x6076` swapped, exact frame `82 45 37 37 36 36 30 03 35 32`) → `0x06`.
+3. **Erase Program Area:** `F71805C1FD5C0FF` (exact frame `82 46 37 31 38 30 35 43 31 46 44 35 43 30 46 46 03 38 30`) → `0x06`.
+4. **Write Ladder Chunks (`E11`):** Write `0xFE` (`254`)-byte chunks starting at `0x805C`, padding the final chunk after `0x000F` (`END`) with `0xFF` → `0x06` per chunk.
+5. **Exit Program Write Mode:** `E8 7660` (`M8118` OFF, exact frame `82 45 38 37 36 36 30 03 35 33`) → `0x06`.
+6. **Commit & Checksum Recalc:** `B` (`82 42 03 34 35`) → `0x06`, followed by `EEA2001FFFF` (`82 45 45 41 32 30 30 31 46 46 46 46 03 41 39`) → `0x06`.
+   - *Quirk:* Writing `E11` without `M8118` + `B` leaves the last STM32 2 KB flash page unflushed and triggers `M8064=ON, D8064=6401` (Program checksum error). Sending `B` + `EEA2001FFFF` commits Flash and clears `6401`.
+7. **Remote RUN:** `E8 2560` (`M8037` OFF) + `E7 2360` (`M8035` ON) + `E7 2460` (`M8036` ON) → `M8000=ON`, `errors=[]`.
+
 ---
 
 ## 6. Verified vs. Open Questions
@@ -113,5 +131,6 @@ Implemented in [src/openplc/drivers/easycon/memory_map.py](../src/openplc/driver
 | ENQ (`0x05 -> 0x06`) & `0x82` request / `0x02` response STX | **Live-verified** | `0x02` requests silently dropped; 6-socket W5500 limit measured |
 | `E00` reads across `D`, `SD`, `M`, `SM`, `X`, `Y`, `C32`, `CC` | **Live-verified** | Confirmed against live RTC, flow pulses (`C235`), and outputs |
 | `E01` parameter (`0x8000..0x805B`) vs. ladder (`0x805C+`) split | **Live-verified** | Full 2,476-byte program read with `unknown_count = 0` |
-| `E10` memory write & `E11` / `STOP` / `RUN` program upload | **Not run live** | Intentionally omitted on hardware per strictly read-only rule |
+| `E10` memory write & `E7`/`E8` bit force | **Live-verified** | Verified on `D7999` (`0x1234`) and `M7679` (`E7 FF5D` / `E8 FF5D`) |
+| Remote `STOP`/`RUN` & `E11` ladder upload/edit/restore | **Live-verified** | Verified `LD M1534 -> OUT M1535` live scan execution + exact SHA-256 restore |
 | Timer/Counter `T0..T255` & `C0..C199` non-zero `E00` values | **Partially open** | Addresses match standard FX3U; all live `T` & `C<200` were `0` at capture |

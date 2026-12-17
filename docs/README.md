@@ -23,7 +23,7 @@ Welcome to the **openplc** documentation—a universal, OS-agnostic interface fo
 | Vendor | Family / Model | Transport | Discovery | Info / Status | Memory R/W | Ladder UM Read | Status |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
 | **Omron** | `CP1E-E20SDR-A` (`CP1E`) | USB (`0590:005B`, Toolbus `0xAB` + FINS) | Yes | Yes (`05 01` / `06 01`) | Yes (`01 01` / `01 02`) | Read & basic decode (`03 06`) | **Live-verified** |
-| **Easycon** | `FX3UE` (`FX3U`) | Ethernet TCP `5556` (`0x82` FX `E00`/`E01`) | Yes (ARP + ENQ) | Yes (`D8000..` / `M8000..`) | Read live (`E00`); Write dry-run/offline (`E10`) | Read & full decode (`E01 0x805C`) | **Live-verified (Read-only)** |
+| **Easycon** | `FX3UE` (`FX3U`) | Ethernet TCP `5556` (`0x82` FX `E00`/`E01`/`E10`/`E11`/`E7`/`E8`) | Yes (ARP + ENQ) | Yes (`D8000..` / `M8000..`) | Yes (`E00` / `E10` / `E7`/`E8`) | Read, decode, encode & live upload/restore (`E01`/`E11`) | **Live-verified (Full R/W + Ladder Upload)** |
 
 ## Roadmap
 

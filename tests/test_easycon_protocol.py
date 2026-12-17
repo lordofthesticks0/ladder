@@ -148,3 +148,36 @@ def test_memory_map_addressing_and_validation() -> None:
         compute_e00_bit_address("X", 0, for_write=True)
     with pytest.raises(PlcProtocolError, match="out of range"):
         compute_e00_word_address("D", 9000)
+
+
+def test_gxworks2_write_and_control_frames_match_live_captures() -> None:
+    from openplc.drivers.easycon.protocol import (
+        FX_PROGRAM_WRITE_MODE_ADDR,
+        FX_REMOTE_RUN_ENABLE_ADDR,
+        FX_REMOTE_RUN_EXEC_ADDR,
+        FX_REMOTE_STOP_ADDR,
+        build_force_off,
+        build_force_on,
+        build_online_write_end,
+        build_param_commit,
+        build_program_commit,
+        build_program_erase,
+        build_program_write,
+    )
+
+    # Verified live against GX Works2 + Easycon FX3UE (192.168.1.10:5556)
+    assert build_force_on(FX_PROGRAM_WRITE_MODE_ADDR) == b"\x82E77660\x0352"
+    assert build_force_off(FX_PROGRAM_WRITE_MODE_ADDR) == b"\x82E87660\x0353"
+    assert build_force_on(FX_REMOTE_STOP_ADDR).startswith(b"\x82E72560\x03")
+    assert build_force_off(FX_REMOTE_STOP_ADDR).startswith(b"\x82E82560\x03")
+    assert build_force_on(FX_REMOTE_RUN_ENABLE_ADDR).startswith(b"\x82E72360\x03")
+    assert build_force_on(FX_REMOTE_RUN_EXEC_ADDR).startswith(b"\x82E72460\x03")
+    assert build_program_erase() == b"\x82F71805C1FD5C0FF\x0380"
+    assert build_param_commit() == b"\x82E67\x03B5"
+    assert build_program_commit() == b"\x82B\x0345"
+    assert build_online_write_end() == b"\x82EEA2001FFFF\x03A9"
+
+    e11 = build_program_write(0x805C, bytes.fromhex("fe2d ffcd 0f00"))
+    assert e11.startswith(b"\x82E11805C06FE2DFFCD0F00\x03")
+    with pytest.raises(PlcProtocolError, match="0x8000"):
+        build_program_write(0x7FFE, b"\x0f\x00")

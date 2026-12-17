@@ -109,3 +109,34 @@ def test_decode_pulse_applied_instruction() -> None:
     if backup_bin.exists():
         full_prog = decode_fx3u_program(backup_bin.read_bytes())
         assert full_prog.unknown_count == 0
+
+
+def test_encode_fx3u_program_round_trip() -> None:
+    from openplc.drivers.easycon.program import encode_fx3u_program
+
+    lines = [
+        "# Live-verified minimal test rung + applied instructions",
+        "LD M1534",
+        "OUT M1535",
+        "LDI X004",
+        "MPS",
+        "ANI M100",
+        "OUT M10",
+        "MPP",
+        "ANI M2000",
+        "OUT Y001",
+        "OUT T20 K100",
+        "OUT C235 K999999",
+        "MOV H3081 D8420",
+        "DMOV C235 D1100",
+        "EDIV D1105 E7.5 D1110",
+        "INCP D10",
+        "END",
+    ]
+    bytecode = encode_fx3u_program(lines)
+    # First two words match live-verified LD M1534 (0x2DFE) + OUT M1535 (0xCDFF)
+    assert bytecode[:4] == bytes.fromhex("fe2d ffcd")
+    assert bytecode.endswith(b"\x0f\x00")
+    decoded = decode_fx3u_program(bytecode)
+    assert decoded.unknown_count == 0
+    assert decoded.mnemonics == [l for l in lines if not l.startswith("#")]

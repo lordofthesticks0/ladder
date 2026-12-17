@@ -113,6 +113,44 @@ class MockEasyconTransport(PlcTransport):
             data = bytes.fromhex(cmd_str[9:])
             self.mem[addr : addr + n] = data[:n]
             return b"\x06"
+        if cmd_str.startswith(("E7", "E8")) and len(cmd_str) == 6:
+            lo = int(cmd_str[2:4], 16)
+            hi = int(cmd_str[4:6], 16)
+            bit_addr = (hi << 8) | lo
+            is_on = cmd_str.startswith("E7")
+            byte_addr = 0x8000 + (bit_addr // 8)
+            bit_in_byte = bit_addr % 8
+            if is_on:
+                self.mem[byte_addr] |= 1 << bit_in_byte
+            else:
+                self.mem[byte_addr] &= ~(1 << bit_in_byte)
+            # Simulate Remote STOP (M8037 ON) and Remote RUN (M8035+M8036 ON with M8037 OFF)
+            if bit_addr == 0x6025 and is_on:
+                self.mem[0x8C00] = (self.mem[0x8C00] & ~0x01) | 0x02
+            elif bit_addr == 0x6024 and is_on and not (self.mem[0x8C04] & (1 << 5)):
+                self.mem[0x8C00] = (self.mem[0x8C00] | 0x01) & ~0x02
+            return b"\x06"
+        if cmd_str == "F71805C1FD5C0FF":
+            self._staging = bytearray(b"\xff" * 4096)
+            return b"\x06"
+        if cmd_str.startswith("E11"):
+            addr = int(cmd_str[3:7], 16)
+            n = int(cmd_str[7:9], 16)
+            data = bytes.fromhex(cmd_str[9:])[:n]
+            if addr >= 0x805C:
+                off = addr - 0x805C
+                if not hasattr(self, "_staging"):
+                    self._staging = bytearray(b"\xff" * 4096)
+                if off + len(data) > len(self._staging):
+                    self._staging.extend(b"\xff" * (off + len(data) - len(self._staging)))
+                self._staging[off : off + len(data)] = data
+            return b"\x06"
+        if cmd_str == "B":
+            if hasattr(self, "_staging"):
+                self.ladder_words = bytes(self._staging)
+            return b"\x06"
+        if cmd_str in ("EEA2001FFFF", "E67"):
+            return b"\x06"
         return b"\x15"
 
 
@@ -176,3 +214,41 @@ def test_easycon_driver_rejects_oob_and_readonly_writes() -> None:
             plc.read_memory("D", 9999)
         with pytest.raises(PlcProtocolError, match="read-only"):
             plc.write_bit("X", 0, 0, True, dry_run=True)
+
+
+def test_easycon_driver_stop_run_force_and_ladder_upload(tmp_path: Path) -> None:
+    transport = MockEasyconTransport()
+    with EasyconFX3UEDriver(host="192.168.1.10", port=5556, transport=transport) as plc:
+        # Force coil E7/E8
+        dry_force = plc.force_coil("M1534", True, dry_run=True)
+        assert dry_force.dry_run is True
+        assert plc.read_coil("M1534") is False
+
+        live_force = plc.force_coil("M1534", True, dry_run=False)
+        assert live_force.acknowledged is True
+        assert plc.read_coil("M1534") is True
+        plc.force_coil("M1534", False, dry_run=False)
+        assert plc.read_coil("M1534") is False
+
+        # STOP & RUN
+        st_stop = plc.stop()
+        assert st_stop.mode == PlcMode.PROGRAM
+        st_run = plc.run()
+        assert st_run.mode == PlcMode.RUN
+
+        # Dry-run & live compiled ladder upload + readback verification
+        dry_up = plc.upload_ladder(["LD M1534", "OUT M1535", "END"], dry_run=True)
+        assert dry_up["dry_run"] is True
+        assert dry_up["steps"] == 3
+
+        live_up = plc.upload_ladder(["LD M1534", "OUT M1535", "END"], dry_run=False)
+        assert live_up["dry_run"] is False
+        assert live_up["steps"] == 3
+        assert live_up["status"]["mode"] == "run"
+        assert plc.read_ladder().mnemonics == ["LD M1534", "OUT M1535", "END"]
+
+        # Restore from .bin file
+        bin_path = tmp_path / "restore.bin"
+        bin_path.write_bytes(bytes.fromhex("fe2d ffcd 0f00"))
+        st_rest = plc.restore_program(bin_path)
+        assert st_rest.mode == PlcMode.RUN

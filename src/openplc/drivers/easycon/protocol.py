@@ -15,6 +15,16 @@ FX_ENQ = 0x05
 FX_ACK = 0x06
 FX_NAK = 0x15
 
+# Verified Easycon FX3UE E7/E8 bit-force addresses ((E00_byte_addr - 0x8000) * 8 + bit)
+FX_REMOTE_RUN_ENABLE_ADDR = 0x6023  # M8035: Enable forced RUN mode
+FX_REMOTE_RUN_EXEC_ADDR = 0x6024  # M8036: Forced RUN signal
+FX_REMOTE_STOP_ADDR = 0x6025  # M8037: Forced STOP signal
+FX_PROGRAM_WRITE_MODE_ADDR = 0x6076  # M8118: Enter/exit program flash write mode
+
+# Verified GX Works2 32,000-step program memory erase/fill body
+FX_PROGRAM_ERASE_BODY = b"F71805C1FD5C0FF"
+FX_ONLINE_WRITE_END_BODY = b"EEA2001FFFF"
+
 FX3U_ERROR_CODES: dict[int, str] = {
     0: "No abnormality",
     6101: "Power failure data inspection error (CPU internal FLASH)",
@@ -165,6 +175,55 @@ def build_device_write(address: int, data: bytes, *, stx: int = FX_REQ_STX) -> b
     hex_data = data.hex().upper()
     body = f"E10{address:04X}{len(data):02X}{hex_data}".encode("ascii")
     return build_fx_frame(body, stx=stx)
+
+
+def build_program_write(address: int, data: bytes, *, stx: int = FX_REQ_STX) -> bytes:
+    """Build FX3U parameter/program write (`E11 <addr4> <len2> <hex_bytes>`, valid for `addr >= 0x8000`)."""
+    if address < 0x8000 or address > 0xFFFF:
+        raise PlcProtocolError(
+            f"E11 program write address must be in 0x8000..0xFFFF, got 0x{address:04X}."
+        )
+    if not data or len(data) > 254:
+        raise PlcProtocolError(f"E11 write length must be in 1..254 bytes, got {len(data)}.")
+    hex_data = data.hex().upper()
+    body = f"E11{address:04X}{len(data):02X}{hex_data}".encode("ascii")
+    return build_fx_frame(body, stx=stx)
+
+
+def build_force_on(bit_addr: int, *, stx: int = FX_REQ_STX) -> bytes:
+    """Build FX3U extended Force ON (`E7 <lo_byte><hi_byte>`), byte-swapped 16-bit address."""
+    if bit_addr < 0 or bit_addr > 0xFFFF:
+        raise PlcProtocolError(f"E7 bit address out of 16-bit range: 0x{bit_addr:X}")
+    swapped = f"{bit_addr & 0xFF:02X}{(bit_addr >> 8) & 0xFF:02X}"
+    return build_fx_frame(f"E7{swapped}".encode("ascii"), stx=stx)
+
+
+def build_force_off(bit_addr: int, *, stx: int = FX_REQ_STX) -> bytes:
+    """Build FX3U extended Force OFF (`E8 <lo_byte><hi_byte>`), byte-swapped 16-bit address."""
+    if bit_addr < 0 or bit_addr > 0xFFFF:
+        raise PlcProtocolError(f"E8 bit address out of 16-bit range: 0x{bit_addr:X}")
+    swapped = f"{bit_addr & 0xFF:02X}{(bit_addr >> 8) & 0xFF:02X}"
+    return build_fx_frame(f"E8{swapped}".encode("ascii"), stx=stx)
+
+
+def build_program_erase(*, stx: int = FX_REQ_STX) -> bytes:
+    """Build GX Works2 FX3U program memory erase/fill command (`F71805C1FD5C0FF`)."""
+    return build_fx_frame(FX_PROGRAM_ERASE_BODY, stx=stx)
+
+
+def build_param_commit(*, stx: int = FX_REQ_STX) -> bytes:
+    """Build GX Works2 FX3U parameter flash commit command (`E67`)."""
+    return build_fx_frame(b"E67", stx=stx)
+
+
+def build_program_commit(*, stx: int = FX_REQ_STX) -> bytes:
+    """Build GX Works2 FX3U program flash commit / checksum recalculation command (`B`)."""
+    return build_fx_frame(b"B", stx=stx)
+
+
+def build_online_write_end(*, stx: int = FX_REQ_STX) -> bytes:
+    """Build GX Works2 FX3U end-of-online-write session command (`EEA2001FFFF`)."""
+    return build_fx_frame(FX_ONLINE_WRITE_END_BODY, stx=stx)
 
 
 def parse_fx_response(raw: bytes) -> bytes:

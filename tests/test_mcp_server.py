@@ -6,6 +6,11 @@ import pytest
 
 from openplc.core.driver import PlcDriverError
 from openplc.mcp_server import (
+    easycon_force_coil,
+    easycon_restore_program,
+    easycon_run,
+    easycon_stop,
+    easycon_upload_ladder,
     easycon_write_bit,
     easycon_write_memory,
     mcp,
@@ -38,6 +43,11 @@ def test_mcp_server_registers_expected_tools() -> None:
         "easycon_backup_program",
         "easycon_write_memory",
         "easycon_write_bit",
+        "easycon_force_coil",
+        "easycon_stop",
+        "easycon_run",
+        "easycon_restore_program",
+        "easycon_upload_ladder",
     }
     assert expected.issubset(names)
 
@@ -57,3 +67,18 @@ def test_mcp_write_tools_require_explicit_confirm() -> None:
 
     with pytest.raises(PlcDriverError, match="confirm=True"):
         easycon_write_bit("M", 0, 0, True, confirm=False)
+
+    with pytest.raises(PlcDriverError, match="confirm=True"):
+        easycon_force_coil("M1534", True, confirm=False)
+
+    with pytest.raises(PlcDriverError, match="confirm=True"):
+        easycon_stop(confirm=False)
+
+    with pytest.raises(PlcDriverError, match="confirm=True"):
+        easycon_run(confirm=False)
+
+    with pytest.raises(PlcDriverError, match="confirm=True"):
+        easycon_restore_program("captures/easycon_fx3ue_backup_baseline.bin", confirm=False)
+
+    with pytest.raises(PlcDriverError, match="confirm=True"):
+        easycon_upload_ladder(["LD M1534", "OUT M1535", "END"], confirm=False)
